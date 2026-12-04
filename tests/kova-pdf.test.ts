@@ -409,7 +409,7 @@ test('7. Windows Tauri v2 High-DPI config, NSIS, ICO headers & spellCheck={false
   const tauriConf = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
   assert.equal(tauriConf.productName, 'Kova PDF');
   assert.equal(tauriConf.mainBinaryName, 'KovaPDF');
-  assert.equal(tauriConf.version, '2.3.5');
+  assert.equal(tauriConf.version, '2.3.6');
   assert.equal(tauriConf.identifier, 'studio.kova.pdf');
   assert.equal(tauriConf.bundle.publisher, 'Kova Studio');
   assert.equal(tauriConf.bundle.windows.allowDowngrades, true);
@@ -577,22 +577,22 @@ test('10. Global Internet Auto-Updater & Remote Manifest Control (any network wo
   const { CURRENT_APP_VERSION, isNewerVersion, parseSemver } = await import(
     '../src/utils/updater.ts'
   );
-  assert.equal(CURRENT_APP_VERSION, '2.3.5');
-  assert.deepEqual(parseSemver('v2.3.5'), [2, 3, 5]);
-  assert.equal(isNewerVersion('v2.3.5', '2.0.0'), true);
-  assert.equal(isNewerVersion('v2.3.5', '2.3.4'), true);
-  assert.equal(isNewerVersion('v2.3.5', '2.3.5'), false);
-  assert.equal(isNewerVersion('v2.3.4', '2.3.5'), false);
+  assert.equal(CURRENT_APP_VERSION, '2.3.6');
+  assert.deepEqual(parseSemver('v2.3.6'), [2, 3, 6]);
+  assert.equal(isNewerVersion('v2.3.6', '2.0.0'), true);
+  assert.equal(isNewerVersion('v2.3.6', '2.3.5'), true);
+  assert.equal(isNewerVersion('v2.3.6', '2.3.6'), false);
+  assert.equal(isNewerVersion('v2.3.5', '2.3.6'), false);
 
   const manifest = JSON.parse(readFileSync(join(ROOT, 'website/update-manifest.json'), 'utf8'));
   assert.equal(manifest.product, 'Kova PDF');
-  assert.equal(manifest.version, '2.3.5');
+  assert.equal(manifest.version, '2.3.6');
   assert.equal(manifest.minRequiredVersion, '2.2.1');
   assert.equal(typeof manifest.mandatory, 'boolean');
   assert.equal(manifest.autoInstall, true);
   assert.equal(typeof manifest.allowDowngrade, 'boolean');
-  assert.ok(manifest.exeUrl.endsWith('Kova.PDF_2.3.5_x64-setup.exe'));
-  assert.ok(manifest.msiUrl.endsWith('Kova.PDF_2.3.5_x64_en-US.msi'));
+  assert.ok(manifest.exeUrl.endsWith('Kova.PDF_2.3.6_x64-setup.exe'));
+  assert.ok(manifest.msiUrl.endsWith('Kova.PDF_2.3.6_x64_en-US.msi'));
 });
 
 test('11. Inline Bold+Regular separation on #F4F6F9 gray cards, untouched-if-unchanged guarantee & CREATE_NO_WINDOW', async () => {
@@ -1051,7 +1051,7 @@ test('14. Clean Sheet Print Engine (zero app UI / zero tauri.localhost), Native 
   assert.equal(settingsTsx.includes('toggle-switch'), false);
 
   const tauriConf = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '2.3.5');
+  assert.equal(tauriConf.version, '2.3.6');
   assert.equal(tauriConf.bundle.windows.nsis.installMode, 'currentUser');
 
   const rustLib = readFileSync(join(ROOT, 'src-tauri/src/lib.rs'), 'utf8');
