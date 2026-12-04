@@ -111,6 +111,141 @@ function guessFontChoice(fontName: string): {
 }
 
 /**
+ * Detects whether a continuous vertical table/grid divider line (e.g. CURP/RFC cell border `|`)
+ * exists in the rendered bitmap between two horizontal PDF coordinates.
+ */
+export function hasVerticalDividerInPixels(
+  pixels: Uint8ClampedArray | null,
+  cw: number,
+  ch: number,
+  sampleScale: number,
+  xStartPt: number,
+  xEndPt: number,
+  topPt: number,
+  bottomPt: number,
+  bgRgb: [number, number, number]
+): boolean {
+  if (!pixels || cw <= 0 || ch <= 0 || xEndPt <= xStartPt) return false;
+  const pxStart = Math.max(0, Math.floor(xStartPt * sampleScale));
+  const pxEnd = Math.min(cw - 1, Math.ceil(xEndPt * sampleScale));
+  const pyStart = Math.max(0, Math.floor((topPt - 1.5) * sampleScale));
+  const pyEnd = Math.min(ch - 1, Math.ceil((bottomPt + 1.5) * sampleScale));
+  const totalRows = pyEnd - pyStart + 1;
+  if (totalRows < 4 || pxEnd < pxStart) return false;
+
+  const [bgR, bgG, bgB] = bgRgb;
+  for (let px = pxStart; px <= pxEnd; px++) {
+    let nonBg = 0;
+    for (let py = pyStart; py <= pyEnd; py++) {
+      const off = (py * cw + px) * 4;
+      const dist = Math.hypot(
+        pixels[off] - bgR,
+        pixels[off + 1] - bgG,
+        pixels[off + 2] - bgB
+      );
+      if (dist > 32) nonBg++;
+    }
+    if (nonBg / totalRows >= 0.65) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Finds the nearest vertical table/grid border line scanning outward from `fromXPt`
+ * in direction `dir` (-1 left, +1 right), up to `maxDistPt`. Returns coordinate in pt or null.
+ */
+export function findNearestVerticalBorderPt(
+  pixels: Uint8ClampedArray | null,
+  cw: number,
+  ch: number,
+  sampleScale: number,
+  fromXPt: number,
+  dir: -1 | 1,
+  maxDistPt: number,
+  topPt: number,
+  bottomPt: number,
+  bgRgb: [number, number, number]
+): number | null {
+  if (!pixels || cw <= 0 || ch <= 0) return null;
+  const pyStart = Math.max(0, Math.floor((topPt - 1.5) * sampleScale));
+  const pyEnd = Math.min(ch - 1, Math.ceil((bottomPt + 1.5) * sampleScale));
+  const totalRows = pyEnd - pyStart + 1;
+  if (totalRows < 4) return null;
+
+  const [bgR, bgG, bgB] = bgRgb;
+  const startPx = Math.max(0, Math.min(cw - 1, Math.round(fromXPt * sampleScale)));
+  const maxSteps = Math.max(1, Math.ceil(maxDistPt * sampleScale));
+
+  for (let step = 1; step <= maxSteps; step++) {
+    const px = startPx + dir * step;
+    if (px < 0 || px >= cw) break;
+    let nonBg = 0;
+    for (let py = pyStart; py <= pyEnd; py++) {
+      const off = (py * cw + px) * 4;
+      const dist = Math.hypot(
+        pixels[off] - bgR,
+        pixels[off + 1] - bgG,
+        pixels[off + 2] - bgB
+      );
+      if (dist > 32) nonBg++;
+    }
+    if (nonBg / totalRows >= 0.65) {
+      return px / sampleScale;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the nearest horizontal table/grid border line scanning outward from `fromYPt`
+ * in direction `dir` (-1 up, +1 down), up to `maxDistPt`. Returns coordinate in pt or null.
+ */
+export function findNearestHorizontalBorderPt(
+  pixels: Uint8ClampedArray | null,
+  cw: number,
+  ch: number,
+  sampleScale: number,
+  fromYPt: number,
+  dir: -1 | 1,
+  maxDistPt: number,
+  leftPt: number,
+  rightPt: number,
+  bgRgb: [number, number, number]
+): number | null {
+  if (!pixels || cw <= 0 || ch <= 0) return null;
+  const pxStart = Math.max(0, Math.floor((leftPt - 1.0) * sampleScale));
+  const pxEnd = Math.min(cw - 1, Math.ceil((rightPt + 1.0) * sampleScale));
+  const totalCols = pxEnd - pxStart + 1;
+  if (totalCols < 4) return null;
+
+  const [bgR, bgG, bgB] = bgRgb;
+  const startPy = Math.max(0, Math.min(ch - 1, Math.round(fromYPt * sampleScale)));
+  const maxSteps = Math.max(1, Math.ceil(maxDistPt * sampleScale));
+
+  for (let step = 1; step <= maxSteps; step++) {
+    const py = startPy + dir * step;
+    if (py < 0 || py >= ch) break;
+    let nonBg = 0;
+    const rowOff = py * cw * 4;
+    for (let px = pxStart; px <= pxEnd; px++) {
+      const off = rowOff + px * 4;
+      const dist = Math.hypot(
+        pixels[off] - bgR,
+        pixels[off + 1] - bgG,
+        pixels[off + 2] - bgB
+      );
+      if (dist > 32) nonBg++;
+    }
+    if (nonBg / totalCols >= 0.65) {
+      return py / sampleScale;
+    }
+  }
+  return null;
+}
+
+/**
  * Extracts real existing text runs from a PDF page, merges adjacent words on the same baseline,
  * auto-samples exact background & ink foreground colors from the rendered page bitmap,
  * and clamps patch bounds cleanly between neighboring lines so zero ghosting or clipping occurs.
@@ -363,6 +498,7 @@ export async function extractNativeEditableTexts(
   };
 
   interface StyledFragment {
+    streamOrder: number;
     left: number;
     baselineY: number;
     top: number;
@@ -379,11 +515,13 @@ export async function extractNativeEditableTexts(
     inkRgb: [number, number, number];
   }
 
-  const fragments: StyledFragment[] = [];
+  const rawFragments: StyledFragment[] = [];
+  let streamSeq = 0;
   for (const item of textContent.items) {
     if (!('str' in item)) continue;
     const str = item.str;
     if (!str || !str.trim()) continue;
+    const streamOrder = streamSeq++;
 
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
     const fontHeight = Math.max(6.5, Math.hypot(tx[2], tx[3]));
@@ -425,7 +563,8 @@ export async function extractNativeEditableTexts(
           )
         : sampleDominantBgAndInk(left, top, left + width, top + height);
 
-    fragments.push({
+    rawFragments.push({
+      streamOrder,
       left,
       baselineY,
       top,
@@ -442,6 +581,29 @@ export async function extractNativeEditableTexts(
       inkRgb: quickSample.ink,
     });
   }
+
+  // Deduplicate occluded lower-layer text (e.g. previously edited & patched PDFs where old text stays
+  // buried in the PDF stream underneath a newer white patch + replacement text at the same coordinates).
+  // In PDF paint order, a higher streamOrder renders ON TOP of a lower streamOrder.
+  const fragments = rawFragments.filter((frag) => {
+    for (const other of rawFragments) {
+      if (other.streamOrder <= frag.streamOrder) continue;
+      if (Math.abs(other.angleDeg - frag.angleDeg) > 2) continue;
+      const baseTol = Math.max(2.8, Math.min(frag.fontSize, other.fontSize) * 0.42);
+      if (Math.abs(other.baselineY - frag.baselineY) > baseTol) continue;
+
+      const overlapLeft = Math.max(frag.left, other.left);
+      const overlapRight = Math.min(frag.left + frag.width, other.left + other.width);
+      const overlapW = overlapRight - overlapLeft;
+      if (overlapW <= 0) continue;
+
+      const minW = Math.max(1, Math.min(frag.width, other.width));
+      if (overlapW >= minW * 0.35 || (Math.abs(other.left - frag.left) <= 2.5 && overlapW >= 2)) {
+        return false; // Covered/replaced by a newer topmost text run at the same spot
+      }
+    }
+    return true;
+  });
 
   // Sort top-to-bottom by baseline, then left-to-right
   fragments.sort((a, b) =>
@@ -473,11 +635,32 @@ export async function extractNativeEditableTexts(
         prev.bgRgb[2] - frag.bgRgb[2]
       ) <= 22;
 
+    const separatedByGridLine =
+      Boolean(prev && pagePixels) &&
+      frag.left > prev.left + prev.width - 1 &&
+      hasVerticalDividerInPixels(
+        pagePixels,
+        cw,
+        ch,
+        sampleScale,
+        prev.left + prev.width - 0.5,
+        frag.left + 0.5,
+        Math.min(prev.top, frag.top),
+        Math.max(prev.top + prev.height, frag.top + frag.height),
+        prev.bgRgb
+      );
+
+    const overlapWithPrev = prev ? prev.left + prev.width - frag.left : 0;
+    const isOverlappingDuplicate =
+      prev && overlapWithPrev > Math.min(prev.width, frag.width) * 0.35;
+
     if (
       prev &&
       sameHorizontalLine &&
       sameStyle &&
       sameColors &&
+      !separatedByGridLine &&
+      !isOverlappingDuplicate &&
       Math.abs(prev.baselineY - frag.baselineY) <= Math.max(2.4, prev.fontSize * 0.22) &&
       Math.abs(prev.fontSize - frag.fontSize) <= 1.8 &&
       frag.left >= prev.left - 1.5 &&
@@ -595,10 +778,85 @@ export async function extractNativeEditableTexts(
       }
     }
 
+    // 2. Clamp patch bounds strictly inside any nearby vertical/horizontal table or grid border lines
+    if (pagePixels) {
+      const leftBorder = findNearestVerticalBorderPt(
+        pagePixels,
+        cw,
+        ch,
+        sampleScale,
+        m.left,
+        -1,
+        4.5,
+        m.top,
+        m.top + m.height,
+        m.bgRgb
+      );
+      if (leftBorder !== null && leftBorder + 1.0 < m.left + m.width - 1) {
+        minAllowedLeft = Math.max(minAllowedLeft, leftBorder + 1.0);
+      }
+
+      const rightBorder = findNearestVerticalBorderPt(
+        pagePixels,
+        cw,
+        ch,
+        sampleScale,
+        m.left + m.width,
+        1,
+        4.5,
+        m.top,
+        m.top + m.height,
+        m.bgRgb
+      );
+      if (rightBorder !== null && rightBorder - 1.0 > minAllowedLeft + 2) {
+        maxAllowedRight = Math.min(maxAllowedRight, rightBorder - 1.0);
+      }
+
+      const topBorder = findNearestHorizontalBorderPt(
+        pagePixels,
+        cw,
+        ch,
+        sampleScale,
+        m.top,
+        -1,
+        4.0,
+        m.left,
+        m.left + m.width,
+        m.bgRgb
+      );
+      if (topBorder !== null && topBorder + 1.0 < m.top + m.height - 1) {
+        minAllowedTop = Math.max(minAllowedTop, topBorder + 1.0);
+      }
+
+      const bottomBorder = findNearestHorizontalBorderPt(
+        pagePixels,
+        cw,
+        ch,
+        sampleScale,
+        m.top + m.height,
+        1,
+        4.0,
+        m.left,
+        m.left + m.width,
+        m.bgRgb
+      );
+      if (bottomBorder !== null && bottomBorder - 1.0 > minAllowedTop + 2) {
+        maxAllowedBottom = Math.min(maxAllowedBottom, bottomBorder - 1.0);
+      }
+    }
+
     let boxLeft = Math.max(minAllowedLeft, m.left - 1);
     let boxRight = Math.min(maxAllowedRight, m.left + m.width + 1.8);
+    if (boxRight <= boxLeft + 2) {
+      boxLeft = minAllowedLeft;
+      boxRight = Math.max(minAllowedLeft + 2, maxAllowedRight);
+    }
     let boxTop = Math.max(minAllowedTop, m.top);
     let boxBottom = Math.min(maxAllowedBottom, m.top + m.height);
+    if (boxBottom <= boxTop + 2) {
+      boxTop = minAllowedTop;
+      boxBottom = Math.max(minAllowedTop + 2, maxAllowedBottom);
+    }
 
     const finalSample = sampleDominantBgAndInk(boxLeft, boxTop, boxRight, boxBottom);
     if (finalSample.inkBoundsPt) {
@@ -614,8 +872,8 @@ export async function extractNativeEditableTexts(
 
     const normX = Math.max(0, Math.min(0.985, boxLeft / vw));
     const normY = Math.max(0, Math.min(0.985, boxTop / vh));
-    const normW = Math.max(0.012, Math.min(1 - normX, (boxRight - boxLeft) / vw));
-    const normH = Math.max(0.011, Math.min(1 - normY, (boxBottom - boxTop) / vh));
+    const normW = Math.max(0.008, Math.min(1 - normX, (boxRight - boxLeft) / vw));
+    const normH = Math.max(0.01, Math.min(1 - normY, (boxBottom - boxTop) / vh));
 
     return {
       id: `ntxt_${pageDesc.id}_${idx}`,

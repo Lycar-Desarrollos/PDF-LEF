@@ -117,8 +117,12 @@ function measureTextLayoutPx(
     totalRows += Math.max(1, Math.ceil((w + 4) / Math.max(24, safeMax - 6)));
   }
 
+  const isCompactCell = lines.length === 1 && (lines[0] || '').trim().length <= 2;
+  const minW = isCompactCell ? 18 : 44;
+  const padX = isCompactCell ? 10 : Math.max(22, Math.ceil(fontPx * 1.4));
+
   return {
-    naturalWidthPx: Math.min(safeMax, Math.max(42, Math.ceil(widest + 16))),
+    naturalWidthPx: Math.min(safeMax, Math.max(minW, Math.ceil(widest + padX))),
     rows: Math.max(1, totalRows),
   };
 }
@@ -192,6 +196,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
     h: pageDesc.heightPt * tab.zoom,
   });
   const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
+  const [showNativeRotateId, setShowNativeRotateId] = useState<string | null>(null);
   const [snapV, setSnapV] = useState<number | null>(null);
   const [snapH, setSnapH] = useState<number | null>(null);
   const [dragHud, setDragHud] = useState<string | null>(null);
@@ -1458,15 +1463,20 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
           )
           .map((nt) => {
             const origRot = normalizeAngleDeg(nt.origRotation || 0);
+            const isNarrowGridCell = !origRot && nt.origWidth * boxSize.w < 26;
             return (
               <div
                 key={`patch_${nt.id}`}
                 className="native-text-patch"
                 style={{
-                  left: `calc(${nt.origX * 100}% - 1px)`,
-                  top: `calc(${nt.origY * 100}% - 1px)`,
-                  width: `calc(${nt.origWidth * 100}% + 2px)`,
-                  height: `calc(${nt.origHeight * 100}% + 2px)`,
+                  left: isNarrowGridCell ? `${nt.origX * 100}%` : `calc(${nt.origX * 100}% - 1px)`,
+                  top: isNarrowGridCell ? `${nt.origY * 100}%` : `calc(${nt.origY * 100}% - 1px)`,
+                  width: isNarrowGridCell
+                    ? `${nt.origWidth * 100}%`
+                    : `calc(${nt.origWidth * 100}% + 2px)`,
+                  height: isNarrowGridCell
+                    ? `${nt.origHeight * 100}%`
+                    : `calc(${nt.origHeight * 100}% + 2px)`,
                   backgroundColor: nt.bgPatchColor || '#ffffff',
                   transform: origRot ? `rotate(${origRot}deg)` : undefined,
                   transformOrigin: 'center center',
@@ -1497,10 +1507,11 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
               nt.fontStyle,
               targetWrapPx
             );
+            const isCompactGridText = !nt.text.includes('\n') && nt.text.trim().length <= 2;
             const finalWidthPx =
               typeof nt.customWidth === 'number' && nt.customWidth > 0.03
                 ? targetWrapPx
-                : Math.min(maxAvailPx, Math.max(measured.naturalWidthPx, 48));
+                : Math.min(maxAvailPx, Math.max(measured.naturalWidthPx, isCompactGridText ? 18 : 48));
             const visualRows = measured.rows;
             const ntRot = normalizeAngleDeg(nt.rotation || 0);
 
@@ -1770,7 +1781,8 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       type="button"
                       className={`btn icon-only ${ntRot !== 0 ? 'active' : ''}`}
                       style={{ width: 22, height: 22 }}
-                      onClick={() =>
+                      onClick={() => {
+                        setShowNativeRotateId(nt.id);
                         onUpdateNativeTextItem(
                           {
                             ...nt,
@@ -1778,11 +1790,23 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                             modified: true,
                           },
                           true
-                        )
-                      }
-                      title={`Girar +90° (Actual: ${ntRot}° · También puedes arrastrar el círculo inferior 360°)`}
+                        );
+                      }}
+                      title={`Girar +90° (Actual: ${ntRot}°)`}
                     >
                       <RotateCw size={11.5} />
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`btn icon-only ${showNativeRotateId === nt.id || ntRot !== 0 ? 'active' : ''}`}
+                      style={{ width: 28, height: 22, fontSize: 9.5, fontWeight: 700 }}
+                      onClick={() =>
+                        setShowNativeRotateId((prev) => (prev === nt.id ? null : nt.id))
+                      }
+                      title="Mostrar/ocultar control libre de rotación 360°"
+                    >
+                      360°
                     </button>
 
                     <button
@@ -1824,7 +1848,10 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       type="button"
                       className="btn btn-primary"
                       style={{ height: 22, padding: '0 8px', fontSize: 10.5, marginLeft: 2 }}
-                      onClick={() => onSelectNativeText(null)}
+                      onClick={() => {
+                        setShowNativeRotateId(null);
+                        onSelectNativeText(null);
+                      }}
                       title="Confirmar edición (o presiona Esc)"
                     >
                       ✓ Listo
@@ -1861,8 +1888,8 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                     />
                   )}
 
-                  {/* Bottom-Center 360° Free/Snap Rotation Handle */}
-                  {isSelected && isEditTool && (
+                  {/* Bottom-Center 360° Free/Snap Rotation Handle (only shown when rotated or toggled so it never covers dense table rows) */}
+                  {isSelected && isEditTool && (ntRot !== 0 || showNativeRotateId === nt.id) && (
                     <>
                       <div className="rotate-handle-stem" />
                       <div

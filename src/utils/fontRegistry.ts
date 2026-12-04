@@ -543,15 +543,51 @@ export function matchPdfFontNameToChoice(rawHint: string): {
     }
   }
 
-  // 2. Match real office font families embedded in quotations, invoices, Word/Excel & ERP PDFs
+  // 2. Match real office & institutional font families embedded in quotations, invoices, forms & ERP PDFs
   let family: FontFamilyChoice = 'sans';
-  if (lower.includes('calibri')) {
+  if (lower.includes('calibri') || lower.includes('carlito') || lower.includes('aptos')) {
     family = 'calibri';
-  } else if (lower.includes('arial') || lower.includes('arimo') || lower.includes('liberationsans')) {
+  } else if (
+    lower.includes('arial') ||
+    lower.includes('arimo') ||
+    lower.includes('liberationsans') ||
+    lower.includes('freesans') ||
+    lower.includes('dejavusans')
+  ) {
     family = 'arial';
-  } else if (lower.includes('roboto')) {
+  } else if (
+    lower.includes('roboto') ||
+    lower.includes('montserrat') ||
+    lower.includes('opensans') ||
+    lower.includes('open sans') ||
+    lower.includes('soberana') ||
+    lower.includes('sourcesans') ||
+    lower.includes('source sans') ||
+    lower.includes('notosans') ||
+    lower.includes('noto sans') ||
+    lower.includes('lato') ||
+    lower.includes('inter') ||
+    lower.includes('poppins') ||
+    lower.includes('nunito') ||
+    lower.includes('firasans') ||
+    lower.includes('fira sans') ||
+    lower.includes('worksans') ||
+    lower.includes('work sans') ||
+    lower.includes('ibmplex') ||
+    lower.includes('ubuntu') ||
+    lower.includes('myriad') ||
+    lower.includes('proxima') ||
+    lower.includes('gotham') ||
+    lower.includes('avenir') ||
+    lower.includes('gmx')
+  ) {
     family = 'roboto';
-  } else if (lower.includes('segoe')) {
+  } else if (
+    lower.includes('segoe') ||
+    lower.includes('corbel') ||
+    lower.includes('candara') ||
+    lower.includes('franklin')
+  ) {
     family = 'segoe';
   } else if (lower.includes('tahoma')) {
     family = 'tahoma';

@@ -346,13 +346,15 @@ export async function compileTabToPdfBytes(
       // 1. Cover original text run cleanly at its original position AND original rotation angle
       const origRotCw = normalizeAngleDeg(nt.origRotation || 0);
       const origHasRot = Math.abs(origRotCw) > 0.1;
-      const rawPatchX = nt.origX * pw - (origHasRot ? 1.0 : 0.5);
+      const isNarrowCell = !origHasRot && nt.origWidth * pw < 20;
+      const horizPad = origHasRot ? 1.0 : isNarrowCell ? 0 : 0.5;
+      const rawPatchX = nt.origX * pw - horizPad;
       const patchX = origHasRot ? rawPatchX : Math.max(0, rawPatchX);
       const patchW = origHasRot
         ? nt.origWidth * pw + 2.0
-        : Math.min(pw - patchX, nt.origWidth * pw + 1.0);
-      const patchH = nt.origHeight * ph + (origHasRot ? 2.0 : 1.4);
-      const rawPatchY = ph - (nt.origY * ph + nt.origHeight * ph) - (origHasRot ? 1.0 : 0.7);
+        : Math.min(pw - patchX, nt.origWidth * pw + horizPad * 2);
+      const patchH = nt.origHeight * ph + (origHasRot ? 2.0 : isNarrowCell ? 0.4 : 1.4);
+      const rawPatchY = ph - (nt.origY * ph + nt.origHeight * ph) - (origHasRot ? 1.0 : isNarrowCell ? 0.2 : 0.7);
       const patchY = origHasRot ? rawPatchY : Math.max(0, rawPatchY);
       const patchRgb = hexToPdfRgb(nt.bgPatchColor, '#ffffff');
       const pOrig = origHasRot

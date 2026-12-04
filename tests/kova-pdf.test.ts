@@ -11,9 +11,13 @@ import {
   loadPdfIntoTabDocument,
   extractNativeEditableTexts,
   hasNativeTextMeaningfulDiff,
+  hasVerticalDividerInPixels,
+  findNearestVerticalBorderPt,
+  findNearestHorizontalBorderPt,
   searchInTabDocument,
   extractTabTablesToCsv,
 } from '../src/utils/pdfEngine.ts';
+import { matchPdfFontNameToChoice } from '../src/utils/fontRegistry.ts';
 import {
   compileTabToPdfBytes,
   wrapPdfTextToWidth,
@@ -1363,6 +1367,142 @@ test('17. v2.3.5 Audit: Gray #999999 Diagonal DOCUMENTO DE PRUEBA Erasure (origR
   assert.match(sigCode, /Segoe Script/, 'Typed signatures must use offline Windows cursive font stack');
   assert.match(sigCode, /measureText\(cleanName\)/, 'Typed signatures must auto-fit long full names');
 });
+
+test('18. Grid-Cell Divider Protection (CURP/DC-3 tables), Modern Sans Font Matching & Dense Table UX Safeguards', () => {
+  // 1. Build a synthetic 60x30 white bitmap (scale=1.5 -> 40x20 pt) with a vertical black border at x=20pt (px=30)
+  //    and a horizontal black border at y=2pt (py=3) and y=18pt (py=27)
+  const cw = 60;
+  const ch = 30;
+  const scale = 1.5;
+  const pixels = new Uint8ClampedArray(cw * ch * 4);
+  pixels.fill(255); // solid white background
+
+  // Draw vertical divider line at px = 30 (20pt) across rows py=3..27
+  for (let py = 3; py <= 27; py++) {
+    const off = (py * cw + 30) * 4;
+    pixels[off] = 20;
+    pixels[off + 1] = 20;
+    pixels[off + 2] = 20;
+  }
+  // Draw top horizontal line at py = 3 (2pt) and bottom line at py = 27 (18pt)
+  for (let px = 0; px < cw; px++) {
+    for (const py of [3, 27]) {
+      const off = (py * cw + px) * 4;
+      pixels[off] = 20;
+      pixels[off + 1] = 20;
+      pixels[off + 2] = 20;
+    }
+  }
+
+  assert.equal(
+    hasVerticalDividerInPixels(pixels, cw, ch, scale, 16, 24, 5, 15, [255, 255, 255]),
+    true,
+    'Must detect vertical grid divider line between adjacent CURP/table cells'
+  );
+  assert.equal(
+    hasVerticalDividerInPixels(pixels, cw, ch, scale, 4, 14, 5, 15, [255, 255, 255]),
+    false,
+    'Must not report a false vertical divider on plain whitespace between normal words'
+  );
+
+  const rightBorder = findNearestVerticalBorderPt(
+    pixels,
+    cw,
+    ch,
+    scale,
+    17,
+    1,
+    4.5,
+    5,
+    15,
+    [255, 255, 255]
+  );
+  assert.ok(
+    rightBorder !== null && Math.abs(rightBorder - 20) <= 0.8,
+    `Expected right vertical border near 20pt, got ${rightBorder}`
+  );
+
+  const topBorder = findNearestHorizontalBorderPt(
+    pixels,
+    cw,
+    ch,
+    scale,
+    5,
+    -1,
+    4.0,
+    5,
+    15,
+    [255, 255, 255]
+  );
+  assert.ok(
+    topBorder !== null && Math.abs(topBorder - 2) <= 0.8,
+    `Expected top horizontal border near 2pt, got ${topBorder}`
+  );
+
+  // 2. Modern institutional/corporate sans-serif fonts should match bundled Roboto / native Calibri / Segoe instead of Helvetica
+  assert.equal(matchPdfFontNameToChoice('ABCDEF+Montserrat-Regular').family, 'roboto');
+  assert.equal(matchPdfFontNameToChoice('OpenSans-Regular').family, 'roboto');
+  assert.equal(matchPdfFontNameToChoice('SoberanaSans-Regular').family, 'roboto');
+  assert.equal(matchPdfFontNameToChoice('Aptos-Regular').family, 'calibri');
+  assert.equal(matchPdfFontNameToChoice('Corbel-Bold').family, 'segoe');
+  assert.equal(matchPdfFontNameToChoice('Corbel-Bold').weight, 'bold');
+
+  // 3. Dense table UX safeguards: rotation handle gated behind 360° toggle/non-zero rotation, narrow grid patch zero bleed
+  const stageCode = readFileSync(join(ROOT, 'src/components/PdfCanvasStage.tsx'), 'utf8');
+  assert.match(
+    stageCode,
+    /ntRot !== 0 \|\| showNativeRotateId === nt\.id/,
+    'Hanging 360° rotation knob must be gated so it does not cover adjacent table rows at 0°'
+  );
+  assert.match(
+    stageCode,
+    /isNarrowGridCell/,
+    'Narrow grid cell patches must skip -1px/+2px bleed so vertical borders stay intact'
+  );
+});
+
+test('19. Re-Editing Saved PDF Deduplicates Occluded Lower-Layer Text (no 8407824432 + 22130037785 concatenation)', async () => {
+  // 1. Create a PDF with an initial 11-digit number "22130037785"
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595.28, 841.89]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.drawText('22130037785', {
+    x: 160,
+    y: 700,
+    size: 9,
+    font,
+    color: rgb(0.15, 0.15, 0.15),
+  });
+  const firstBytes = await doc.save();
+
+  // 2. Edit it to "8407824432" and save (Kova PDF draws white patch + new text on top)
+  const tab1 = await loadPdfIntoTabDocument('Reedit_Step1.pdf', firstBytes, DEFAULT_SETTINGS);
+  const items1 = await extractPageTextsForTab(tab1, 0);
+  const nss1 = items1.find((i) => i.text.includes('22130037785'));
+  assert.ok(nss1, 'Initial NSS must be extracted');
+
+  tab1.nativeTextEdits[nss1.id] = {
+    ...nss1,
+    text: '8407824432',
+    modified: true,
+  };
+  const savedBytes = await compileTabToPdfBytes(tab1);
+
+  // 3. Re-open the saved PDF and extract texts again: MUST return ONLY "8407824432", NEVER "840782443222130037785"!
+  const tab2 = await loadPdfIntoTabDocument('Reedit_Step2.pdf', savedBytes, DEFAULT_SETTINGS);
+  const items2 = await extractPageTextsForTab(tab2, 0);
+  const matching = items2.filter(
+    (i) => i.text.includes('8407824432') || i.text.includes('22130037785')
+  );
+  assert.equal(matching.length, 1, `Expected 1 visible item at NSS slot, got ${matching.length}: ${matching.map((m) => m.text).join(', ')}`);
+  assert.equal(
+    matching[0].text.trim(),
+    '8407824432',
+    `Re-opened edited field must NOT concatenate buried old text; got "${matching[0].text}"`
+  );
+});
+
+
 
 
 
