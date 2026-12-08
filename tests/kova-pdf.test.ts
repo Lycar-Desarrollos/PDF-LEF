@@ -1537,13 +1537,12 @@ test('21. Dense Multi-Line IMSS Cadena Original: Preserve Narrow Glyphs (: |), Z
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const fSize = 7;
 
-  // Line 1 (y=708)
-  page.drawText('||Invocante:portalimssdigital|Fecha:01 de diciembre de', {
-    x: 80,
-    y: 708,
-    size: fSize,
-    font,
-  });
+  // Line 1 (y=708): multi-word phrase with tight 0.19*fontSize word gaps (as in 6pt IMSS Cadena Original)
+  let l1x = 80;
+  for (const word of ['COMPROBANTE', 'DE', 'VIGENCIA', 'DE', 'DERECHOHABIENTES']) {
+    page.drawText(word, { x: l1x, y: 708, size: 6, font });
+    l1x += font.widthOfTextAtSize(word, 6) + 6 * 0.19;
+  }
 
   // Line 2 (y=700, tight 8pt line spacing): emit per-glyph timestamp "01:17:40" + tracked "ALBERTO COCOM|"
   let curX = 80;
@@ -1569,6 +1568,12 @@ test('21. Dense Multi-Line IMSS Cadena Original: Preserve Narrow Glyphs (: |), Z
   const bytes = await doc.save();
   const tab = await loadPdfIntoTabDocument('CadenaOriginal_IMSS.pdf', bytes, DEFAULT_SETTINGS);
   const items = await extractPageTextsForTab(tab, 0);
+
+  const l1Item = items.find((i) => i.text.includes('COMPROBANTE DE VIGENCIA DE DERECHOHABIENTES'));
+  assert.ok(
+    l1Item,
+    `Expected tight-spaced 6pt words to preserve spaces ("COMPROBANTE DE VIGENCIA DE DERECHOHABIENTES"); extracted: ${items.map((i) => `"${i.text}"`).join(', ')}`
+  );
 
   const timeItem = items.find((i) => i.text.includes('01:17:40'));
   assert.ok(

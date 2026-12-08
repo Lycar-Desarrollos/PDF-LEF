@@ -701,11 +701,13 @@ export async function extractNativeEditableTexts(
       frag.left - (prev.left + prev.width) <= maxHorizGap
     ) {
       const gap = frag.left - (prev.left + prev.width);
-      // Real proportional word spaces are ~0.25–0.33 * fontSize; justified/tracked inter-letter gaps
-      // (e.g. IMSS Cadena Original) are ~0.08–0.21 * fontSize and must NOT get phantom spaces.
+      // Multi-char words separated by >= 0.16*fontSize (e.g. 6pt "COMPROBANTE DE VIGENCIA") need a real space,
+      // while single-char tracked runs (e.g. "A","L","B") or tight delimiters (: | / -) need a wider gap.
       const touchesTightDelimiter =
         /[:|/-]$/.test(prev.str) || /^[:|/-]/.test(frag.str);
-      const spaceThreshold = prev.fontSize * (touchesTightDelimiter ? 0.3 : 0.24);
+      const isSingleGlyphRun = prev.str.trim().length === 1 && frag.str.trim().length === 1;
+      const spaceThreshold =
+        prev.fontSize * (touchesTightDelimiter ? 0.3 : isSingleGlyphRun ? 0.25 : 0.16);
       const needsSpace =
         gap > spaceThreshold && !prev.str.endsWith(' ') && !frag.str.startsWith(' ');
       prev.str = `${prev.str}${needsSpace ? ' ' : ''}${frag.str}`;
