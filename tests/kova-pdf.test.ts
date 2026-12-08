@@ -1597,4 +1597,9 @@ test('21. Dense Multi-Line IMSS Cadena Original: Preserve Narrow Glyphs (: |), Z
     line2PatchBottomFromTop < line3CapTopFromTop,
     `Line 2 patch bottom (${line2PatchBottomFromTop.toFixed(2)}pt) must stay strictly above Line 3 cap top (${line3CapTopFromTop.toFixed(2)}pt) so adjacent line is never clipped`
   );
+
+  // Verify split-timestamp digit repair ("1 8:4 0" -> "18:40") while keeping normal dates intact
+  const { collapsePdfJsPhantomSpaces } = await import('../src/utils/pdfEngine.ts');
+  assert.equal(collapsePdfJsPhantomSpaces('1 8:4 0'), '18:40');
+  assert.equal(collapsePdfJsPhantomSpaces('2026, 01:17:40|Folio:123'), '2026, 01:17:40|Folio:123');
 });

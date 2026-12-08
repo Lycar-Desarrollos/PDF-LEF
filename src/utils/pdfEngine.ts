@@ -253,11 +253,15 @@ export function findNearestHorizontalBorderPt(
  * preserving normal prose and double-space word boundaries.
  */
 export function collapsePdfJsPhantomSpaces(text: string): string {
-  if (!text || text.length < 7) return text;
-  return text.replace(
+  if (!text || text.length < 4) return text;
+  let cleaned = text.replace(
     /(?:^|(?<=\s))([^\s](?: [^\s]){3,})(?=$|\s)/g,
     (run) => run.replace(/ /g, '')
   );
+  // Repair split timestamp digits (e.g. "1 8:4 0" -> "18:40", "0 1:1 7:4 0" -> "01:17:40")
+  cleaned = cleaned.replace(/(?:^|(?<=[\s|:]))(\d) (\d:)/g, '$1$2');
+  cleaned = cleaned.replace(/(:\d) (\d)(?=$|[\s|:])/g, '$1$2');
+  return cleaned;
 }
 
 /**
@@ -706,8 +710,10 @@ export async function extractNativeEditableTexts(
       const touchesTightDelimiter =
         /[:|/-]$/.test(prev.str) || /^[:|/-]/.test(frag.str);
       const isSingleGlyphRun = prev.str.trim().length === 1 && frag.str.trim().length === 1;
+      const isAdjacentDigits = /\d$/.test(prev.str) && /^\d/.test(frag.str);
       const spaceThreshold =
-        prev.fontSize * (touchesTightDelimiter ? 0.3 : isSingleGlyphRun ? 0.25 : 0.16);
+        prev.fontSize *
+        (touchesTightDelimiter ? 0.3 : isSingleGlyphRun || isAdjacentDigits ? 0.25 : 0.16);
       const needsSpace =
         gap > spaceThreshold && !prev.str.endsWith(' ') && !frag.str.startsWith(' ');
       prev.str = `${prev.str}${needsSpace ? ' ' : ''}${frag.str}`;
@@ -923,6 +929,9 @@ export async function extractNativeEditableTexts(
     const normY = Math.max(0, Math.min(0.985, boxTop / vh));
     const normW = Math.max(0.004, Math.min(1 - normX, (boxRight - boxLeft) / vw));
     const normH = Math.max(0.004, Math.min(1 - normY, (boxBottom - boxTop) / vh));
+    // Anchor editable text Y to the true original PDF baseline so tight neighbor-line patch clamping
+    // never drops replacement glyphs 1–2px below surrounding text on the same line.
+    const textNormY = Math.max(0, Math.min(0.985, (m.baselineY - m.fontSize * 0.88) / vh));
 
     return {
       id: `ntxt_${pageDesc.id}_${idx}`,
@@ -933,7 +942,7 @@ export async function extractNativeEditableTexts(
       origHeight: normH,
       origRotation: 0,
       x: normX,
-      y: normY,
+      y: textNormY,
       width: normW,
       height: normH,
       rotation: 0,
@@ -959,8 +968,8 @@ export function hasNativeTextMeaningfulDiff(
   if (candidate.deleted) return true;
   if (candidate.text !== baseline.originalText) return true;
   if (
-    Math.abs(candidate.x - baseline.origX) > 0.0015 ||
-    Math.abs(candidate.y - baseline.origY) > 0.0015
+    Math.abs(candidate.x - baseline.x) > 0.0015 ||
+    Math.abs(candidate.y - baseline.y) > 0.0015
   ) {
     return true;
   }
