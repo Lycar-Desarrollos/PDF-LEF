@@ -5,6 +5,14 @@
 
 @font-face {
   font-family: 'Roboto';
+  src: url('/fonts/Roboto-Light.ttf') format('truetype');
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Roboto';
   src: url('/fonts/Roboto-Regular.ttf') format('truetype');
   font-weight: 400;
   font-style: normal;
@@ -944,7 +952,7 @@ textarea {
   border-radius: 3px;
   display: flex;
   align-items: center;
-  padding: 0 2px;
+  padding: 0;
   box-sizing: border-box;
   transition: border-color 100ms ease, box-shadow 100ms ease;
 }

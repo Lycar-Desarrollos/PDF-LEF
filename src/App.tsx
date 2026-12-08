@@ -253,8 +253,10 @@ export const App: React.FC = () => {
             if (shouldDirectApply && info.downloadUrl) {
               installingUpdateRef.current = true;
               setInstallingAutoUpdate(true);
-              triggerOneClickUpdate(info.downloadUrl)
-                .then((res) => notify(res.message))
+              triggerOneClickUpdate(info.downloadUrl, { silent: true })
+                .then((res) => {
+                  if (res.nativeInstalled) notify(res.message);
+                })
                 .finally(() => {
                   installingUpdateRef.current = false;
                   if (!cancelled) setInstallingAutoUpdate(false);

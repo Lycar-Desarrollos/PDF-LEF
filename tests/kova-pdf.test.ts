@@ -1456,8 +1456,8 @@ test('18. Grid-Cell Divider Protection (CURP/DC-3 tables), Modern Sans Font Matc
   );
   assert.match(
     stageCode,
-    /isNarrowGridCell/,
-    'Narrow grid cell patches must skip -1px/+2px bleed so vertical borders stay intact'
+    /isTightPatch/,
+    'Tight/narrow patches must skip -1px/+2px bleed so vertical borders and adjacent lines stay intact'
   );
 });
 
@@ -1502,11 +1502,94 @@ test('19. Re-Editing Saved PDF Deduplicates Occluded Lower-Layer Text (no 840782
   );
 });
 
+test('20. Light (300) Typography Detection, Bundled Roboto-Light.ttf Vector Embedding & Silent Background Updater Safeguard', async () => {
+  const { resolveFontBytesForPdfExport, cssFontWeightForChoice } = await import(
+    '../src/utils/fontRegistry.ts'
+  );
 
+  // 1. Light PDF font names must resolve to weight 'light' (CSS 300)
+  assert.equal(cssFontWeightForChoice('light'), 300);
+  assert.equal(cssFontWeightForChoice('normal'), 400);
+  assert.equal(cssFontWeightForChoice('bold'), 700);
 
+  const montLight = matchPdfFontNameToChoice('ABCDEF+Montserrat-Light');
+  assert.equal(montLight.family, 'roboto');
+  assert.equal(montLight.weight, 'light');
 
+  const segoeLight = matchPdfFontNameToChoice('SegoeUI-Light');
+  assert.equal(segoeLight.family, 'segoe');
+  assert.equal(segoeLight.weight, 'light');
 
+  // 2. Bundled Roboto-Light.ttf must resolve for both 'roboto' and 'sans' light exports
+  const robotoLight = await resolveFontBytesForPdfExport('roboto', 'light', 'normal');
+  assert.ok(robotoLight && robotoLight.bytes.byteLength > 10_000, 'Roboto-Light.ttf must load for vector PDF export');
+  const sansLight = await resolveFontBytesForPdfExport('sans', 'light', 'normal');
+  assert.ok(sansLight && sansLight.bytes.byteLength > 10_000, 'Helvetica + Light must fall back to bundled Roboto-Light.ttf');
 
+  // 3. Silent background auto-updater safeguard in App.tsx & updater.ts
+  const appCode = readFileSync(join(ROOT, 'src/App.tsx'), 'utf8');
+  assert.match(appCode, /triggerOneClickUpdate\(info\.downloadUrl,\s*\{\s*silent:\s*true\s*\}\)/);
+});
 
+test('21. Dense Multi-Line IMSS Cadena Original: Preserve Narrow Glyphs (: |), Zero Phantom Letter Spaces & Zero Adjacent-Line Clipping', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const fSize = 7;
 
+  // Line 1 (y=708)
+  page.drawText('||Invocante:portalimssdigital|Fecha:01 de diciembre de', {
+    x: 80,
+    y: 708,
+    size: fSize,
+    font,
+  });
 
+  // Line 2 (y=700, tight 8pt line spacing): emit per-glyph timestamp "01:17:40" + tracked "ALBERTO COCOM|"
+  let curX = 80;
+  for (const ch of ['0', '1', ':', '1', '7', ':', '4', '0']) {
+    page.drawText(ch, { x: curX, y: 700, size: fSize, font });
+    curX += font.widthOfTextAtSize(ch, fSize) + fSize * 0.08;
+  }
+
+  let nameX = 200;
+  for (const ch of ['A', 'L', 'B', 'E', 'R', 'T', 'O']) {
+    page.drawText(ch, { x: nameX, y: 700, size: fSize, font });
+    nameX += font.widthOfTextAtSize(ch, fSize) + fSize * 0.16; // 0.16*fontSize tracking (justified PDF)
+  }
+  nameX += fSize * 0.32; // genuine word space
+  for (const ch of ['C', 'O', 'C', 'O', 'M', '|']) {
+    page.drawText(ch, { x: nameX, y: 700, size: fSize, font });
+    nameX += font.widthOfTextAtSize(ch, fSize) + fSize * 0.15;
+  }
+
+  // Line 3 (y=692, tight 8pt below Line 2)
+  page.drawText('Curp:COMA890606HYNCYL06', { x: 80, y: 692, size: fSize, font });
+
+  const bytes = await doc.save();
+  const tab = await loadPdfIntoTabDocument('CadenaOriginal_IMSS.pdf', bytes, DEFAULT_SETTINGS);
+  const items = await extractPageTextsForTab(tab, 0);
+
+  const timeItem = items.find((i) => i.text.includes('01:17:40'));
+  assert.ok(
+    timeItem,
+    `Expected exact "01:17:40" with colons preserved and no phantom spaces; extracted: ${items.map((i) => `"${i.text}"`).join(', ')}`
+  );
+
+  const nameItem = items.find((i) => i.text.includes('ALBERTO') && i.text.includes('COCOM|'));
+  assert.ok(
+    nameItem,
+    `Expected "ALBERTO COCOM|" with zero phantom inter-letter spaces and trailing pipe preserved; extracted: ${items.map((i) => `"${i.text}"`).join(', ')}`
+  );
+  assert.equal(nameItem.text.includes('A L B'), false, 'Tracked letters must NOT get spaces between each character');
+
+  // Verify Line 2 patch bottom stays strictly ABOVE Line 3 uppercase top (baseline 100pt from top, cap top ~94.3pt)
+  const ph = 792;
+  const line2PatchBottomFromTop = (timeItem.origY + timeItem.origHeight) * ph;
+  const line3BaselineFromTop = ph - 692; // 100pt
+  const line3CapTopFromTop = line3BaselineFromTop - fSize * 0.78; // ~94.54pt
+  assert.ok(
+    line2PatchBottomFromTop < line3CapTopFromTop,
+    `Line 2 patch bottom (${line2PatchBottomFromTop.toFixed(2)}pt) must stay strictly above Line 3 cap top (${line3CapTopFromTop.toFixed(2)}pt) so adjacent line is never clipped`
+  );
+});

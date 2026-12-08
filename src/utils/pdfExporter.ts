@@ -210,7 +210,7 @@ async function embedFontSuite(pdfDoc: PDFDocument): Promise<EmbeddedStandardFont
 function pickPdfFont(
   fonts: EmbeddedStandardFontSet,
   family: FontFamilyChoice = 'sans',
-  weight: 'normal' | 'bold' = 'normal',
+  weight: 'light' | 'normal' | 'bold' = 'normal',
   style: 'normal' | 'italic' = 'normal'
 ): PDFFont {
   const category = getFontFallbackCategory(family);
@@ -240,7 +240,7 @@ async function resolveActivePdfFont(
   standardFonts: EmbeddedStandardFontSet,
   cache: Map<string, ResolvedPdfFontBundle>,
   family: FontFamilyChoice = 'sans',
-  weight: 'normal' | 'bold' = 'normal',
+  weight: 'light' | 'normal' | 'bold' = 'normal',
   style: 'normal' | 'italic' = 'normal'
 ): Promise<ResolvedPdfFontBundle> {
   const cacheKey = `${family}|${weight}|${style}`;
@@ -346,15 +346,16 @@ export async function compileTabToPdfBytes(
       // 1. Cover original text run cleanly at its original position AND original rotation angle
       const origRotCw = normalizeAngleDeg(nt.origRotation || 0);
       const origHasRot = Math.abs(origRotCw) > 0.1;
-      const isNarrowCell = !origHasRot && nt.origWidth * pw < 20;
-      const horizPad = origHasRot ? 1.0 : isNarrowCell ? 0 : 0.5;
+      const isTightLine = !origHasRot && (nt.origWidth * pw < 20 || (nt.fontSizePt || 11) <= 9.5);
+      const horizPad = origHasRot ? 1.0 : isTightLine ? 0 : 0.35;
+      const vertPad = origHasRot ? 1.0 : isTightLine ? 0 : 0.35;
       const rawPatchX = nt.origX * pw - horizPad;
       const patchX = origHasRot ? rawPatchX : Math.max(0, rawPatchX);
       const patchW = origHasRot
         ? nt.origWidth * pw + 2.0
         : Math.min(pw - patchX, nt.origWidth * pw + horizPad * 2);
-      const patchH = nt.origHeight * ph + (origHasRot ? 2.0 : isNarrowCell ? 0.4 : 1.4);
-      const rawPatchY = ph - (nt.origY * ph + nt.origHeight * ph) - (origHasRot ? 1.0 : isNarrowCell ? 0.2 : 0.7);
+      const patchH = nt.origHeight * ph + vertPad * 2;
+      const rawPatchY = ph - (nt.origY * ph + nt.origHeight * ph) - vertPad;
       const patchY = origHasRot ? rawPatchY : Math.max(0, rawPatchY);
       const patchRgb = hexToPdfRgb(nt.bgPatchColor, '#ffffff');
       const pOrig = origHasRot
@@ -386,7 +387,7 @@ export async function compileTabToPdfBytes(
           nt.fontStyle
         );
         const chosenFont = resolved.font;
-        const fSize = Math.max(6, nt.fontSizePt || 11);
+        const fSize = Math.max(4.5, nt.fontSizePt || 11);
         const maxNativeW =
           typeof nt.customWidth === 'number' && nt.customWidth > 0.03
             ? Math.max(36, Math.min(pw * 0.96, nt.customWidth * pw))

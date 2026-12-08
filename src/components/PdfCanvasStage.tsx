@@ -29,7 +29,11 @@ import {
   pickScreenColorHex,
   sampleCanvasColorAtNorm,
 } from '../utils/colorPicker';
-import { canvasFontForChoice, cssFontForChoice } from '../utils/fontRegistry';
+import {
+  canvasFontForChoice,
+  cssFontForChoice,
+  cssFontWeightForChoice,
+} from '../utils/fontRegistry';
 import {
   computeRelativeDragRotationDeg,
   normalizeAngleDeg,
@@ -87,7 +91,7 @@ function measureTextLayoutPx(
   text: string,
   fontPx: number,
   choice: FontFamilyChoice,
-  weight: 'normal' | 'bold',
+  weight: 'light' | 'normal' | 'bold',
   style: 'normal' | 'italic',
   maxWidthPx: number
 ): { naturalWidthPx: number; rows: number } {
@@ -103,7 +107,7 @@ function measureTextLayoutPx(
     if (!seg) return 0;
     if (sharedMeasureCtx) {
       const actualStyle = choice === 'script' ? 'italic' : style;
-      sharedMeasureCtx.font = `${actualStyle} ${weight} ${fontPx}px ${canvasFontForChoice(choice)}`;
+      sharedMeasureCtx.font = `${actualStyle} ${cssFontWeightForChoice(weight)} ${fontPx}px ${canvasFontForChoice(choice)}`;
       return sharedMeasureCtx.measureText(seg).width;
     }
     return seg.length * fontPx * 0.54;
@@ -1463,18 +1467,19 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
           )
           .map((nt) => {
             const origRot = normalizeAngleDeg(nt.origRotation || 0);
-            const isNarrowGridCell = !origRot && nt.origWidth * boxSize.w < 26;
+            const isTightPatch =
+              !origRot && (nt.origWidth * boxSize.w < 26 || nt.fontSizePt <= 9.5);
             return (
               <div
                 key={`patch_${nt.id}`}
                 className="native-text-patch"
                 style={{
-                  left: isNarrowGridCell ? `${nt.origX * 100}%` : `calc(${nt.origX * 100}% - 1px)`,
-                  top: isNarrowGridCell ? `${nt.origY * 100}%` : `calc(${nt.origY * 100}% - 1px)`,
-                  width: isNarrowGridCell
+                  left: isTightPatch ? `${nt.origX * 100}%` : `calc(${nt.origX * 100}% - 1px)`,
+                  top: isTightPatch ? `${nt.origY * 100}%` : `calc(${nt.origY * 100}% - 1px)`,
+                  width: isTightPatch
                     ? `${nt.origWidth * 100}%`
                     : `calc(${nt.origWidth * 100}% + 2px)`,
-                  height: isNarrowGridCell
+                  height: isTightPatch
                     ? `${nt.origHeight * 100}%`
                     : `calc(${nt.origHeight * 100}% + 2px)`,
                   backgroundColor: nt.bgPatchColor || '#ffffff',
@@ -1491,7 +1496,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
           .map((nt) => {
             const isSelected = selectedNativeTextId === nt.id;
             const isEditTool = isEditableMode && activeTool === 'edit-pdf-text';
-            const scaledFontPx = Math.max(8, nt.fontSizePt * tab.zoom);
+            const scaledFontPx = Math.max(5, nt.fontSizePt * tab.zoom);
             const maxAvailPx = nt.origRotation
               ? Math.max(96, Math.max(nt.width * boxSize.w + 48, boxSize.w * 0.85))
               : Math.max(48, (0.972 - Math.max(0, nt.x)) * boxSize.w);
@@ -1626,11 +1631,11 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       style={{ width: 22, height: 22, fontSize: 10, fontWeight: 700 }}
                       onClick={() =>
                         onUpdateNativeTextItem(
-                          { ...nt, fontSizePt: Math.max(6, Math.round((nt.fontSizePt - 1) * 2) / 2), modified: true },
+                          { ...nt, fontSizePt: Math.max(5.5, Math.round((nt.fontSizePt - 0.5) * 2) / 2), modified: true },
                           true
                         )
                       }
-                      title="Reducir tamaño de letra (A-)"
+                      title="Reducir tamaño de letra 0.5pt (A-)"
                     >
                       A-
                     </button>
@@ -1643,13 +1648,32 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       style={{ width: 22, height: 22, fontSize: 10, fontWeight: 700 }}
                       onClick={() =>
                         onUpdateNativeTextItem(
-                          { ...nt, fontSizePt: Math.min(72, Math.round((nt.fontSizePt + 1) * 2) / 2), modified: true },
+                          { ...nt, fontSizePt: Math.min(72, Math.round((nt.fontSizePt + 0.5) * 2) / 2), modified: true },
                           true
                         )
                       }
-                      title="Aumentar tamaño de letra (A+)"
+                      title="Aumentar tamaño de letra 0.5pt (A+)"
                     >
                       A+
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`btn icon-only ${nt.fontWeight === 'light' ? 'active' : ''}`}
+                      style={{ width: 22, height: 22, fontSize: 11, fontWeight: 300 }}
+                      onClick={() =>
+                        onUpdateNativeTextItem(
+                          {
+                            ...nt,
+                            fontWeight: nt.fontWeight === 'light' ? 'normal' : 'light',
+                            modified: true,
+                          },
+                          true
+                        )
+                      }
+                      title="Alternar trazo fino (Light 300)"
+                    >
+                      L
                     </button>
 
                     <button
@@ -1862,7 +1886,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                 <div
                   className="native-rotatable-stage"
                   style={{
-                    minHeight: `${Math.max(14, nt.height * boxSize.h)}px`,
+                    minHeight: `${Math.max(6, nt.height * boxSize.h)}px`,
                     backgroundColor: activeTextBg,
                     transform: ntRot ? `rotate(${ntRot}deg)` : undefined,
                     transformOrigin: 'center center',
@@ -1934,7 +1958,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       style={{
                         fontFamily: cssFontForChoice(nt.fontFamily),
                         fontSize: `${scaledFontPx}px`,
-                        fontWeight: nt.fontWeight,
+                        fontWeight: cssFontWeightForChoice(nt.fontWeight),
                         fontStyle: nt.fontStyle,
                         color: nt.color,
                         backgroundColor: activeTextBg,
@@ -1947,7 +1971,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       style={{
                         fontFamily: cssFontForChoice(nt.fontFamily),
                         fontSize: `${scaledFontPx}px`,
-                        fontWeight: nt.fontWeight,
+                        fontWeight: cssFontWeightForChoice(nt.fontWeight),
                         fontStyle: nt.fontStyle,
                         color: nt.color,
                         whiteSpace: 'pre-wrap',
@@ -2405,7 +2429,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                           : 'transparent',
                       fontFamily: cssFontForChoice(el.fontFamily),
                       fontSize: `${fontPx}px`,
-                      fontWeight: el.fontWeight || 'normal',
+                      fontWeight: cssFontWeightForChoice(el.fontWeight),
                       fontStyle: el.fontStyle || 'normal',
                       textAlign: el.textAlign || 'left',
                       color: el.color || '#111318',
@@ -2425,7 +2449,7 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                           : 'none',
                       fontFamily: cssFontForChoice(el.fontFamily),
                       fontSize: `${fontPx}px`,
-                      fontWeight: el.fontWeight || 'normal',
+                      fontWeight: cssFontWeightForChoice(el.fontWeight),
                       fontStyle: el.fontStyle || 'normal',
                       textAlign: el.textAlign || 'left',
                       color: el.color || '#111318',

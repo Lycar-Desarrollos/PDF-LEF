@@ -86,7 +86,7 @@ export interface NativePdfTextItem {
   text: string;
   fontSizePt: number;
   fontFamily: FontFamilyChoice;
-  fontWeight: 'normal' | 'bold';
+  fontWeight: 'light' | 'normal' | 'bold';
   fontStyle: 'normal' | 'italic';
   color: string;
   /** Sampled background color of original position (erases original PDF glyphs cleanly) */
@@ -96,6 +96,8 @@ export interface NativePdfTextItem {
   deleted: boolean;
   modified: boolean;
 }
+
+export type FontWeightChoice = 'light' | 'normal' | 'bold';
 
 export type OverlayElementKind =
   | 'text'
@@ -135,7 +137,7 @@ export interface PdfOverlayElement {
   subText?: string;
   fontFamily?: FontFamilyChoice;
   fontSizePt?: number;
-  fontWeight?: 'normal' | 'bold';
+  fontWeight?: FontWeightChoice;
   fontStyle?: 'normal' | 'italic';
   textAlign?: 'left' | 'center' | 'right';
   color?: string;

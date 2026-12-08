@@ -8,12 +8,14 @@ export interface BuiltinFontDescriptor {
   cssFamily: string;
   canvasFamily: string;
   winFiles?: {
+    light?: string[];
     normal: string[];
     bold: string[];
     italic: string[];
     boldItalic: string[];
   };
   bundledWebPaths?: {
+    light?: string;
     normal: string;
     bold: string;
     italic: string;
@@ -42,6 +44,7 @@ export const BUILTIN_FONT_CATALOG: BuiltinFontDescriptor[] = [
     cssFamily: 'Calibri, "Segoe UI", Arial, sans-serif',
     canvasFamily: 'Calibri, "Segoe UI", Arial, sans-serif',
     winFiles: {
+      light: ['calibril.ttf', 'calibri.ttf'],
       normal: ['calibri.ttf'],
       bold: ['calibrib.ttf', 'calibri.ttf'],
       italic: ['calibrii.ttf', 'calibri.ttf'],
@@ -55,6 +58,7 @@ export const BUILTIN_FONT_CATALOG: BuiltinFontDescriptor[] = [
     cssFamily: '"Roboto", "Segoe UI", Arial, sans-serif',
     canvasFamily: '"Roboto", Arial, sans-serif',
     bundledWebPaths: {
+      light: '/fonts/Roboto-Light.ttf',
       normal: '/fonts/Roboto-Regular.ttf',
       bold: '/fonts/Roboto-Bold.ttf',
       italic: '/fonts/Roboto-Italic.ttf',
@@ -68,6 +72,7 @@ export const BUILTIN_FONT_CATALOG: BuiltinFontDescriptor[] = [
     cssFamily: '"Segoe UI", Calibri, Arial, sans-serif',
     canvasFamily: '"Segoe UI", Arial, sans-serif',
     winFiles: {
+      light: ['segoeuil.ttf', 'segoeui.ttf'],
       normal: ['segoeui.ttf'],
       bold: ['segoeuib.ttf', 'segoeui.ttf'],
       italic: ['segoeuii.ttf', 'segoeui.ttf'],
@@ -515,20 +520,36 @@ export function canvasFontForChoice(choice?: FontFamilyChoice): string {
   return BUILTIN_BY_ID.get(choice)?.canvasFamily || 'Arial, sans-serif';
 }
 
+export function cssFontWeightForChoice(
+  weight?: 'light' | 'normal' | 'bold'
+): 300 | 400 | 700 {
+  if (weight === 'light') return 300;
+  if (weight === 'bold') return 700;
+  return 400;
+}
+
 export function matchPdfFontNameToChoice(rawHint: string): {
   family: FontFamilyChoice;
-  weight: 'normal' | 'bold';
+  weight: 'light' | 'normal' | 'bold';
   style: 'normal' | 'italic';
 } {
   const lower = (rawHint || '').toLowerCase();
-  const weight: 'normal' | 'bold' =
+  const isBold =
     lower.includes('bold') ||
     lower.includes('black') ||
     lower.includes('demi') ||
     lower.includes('semibold') ||
-    lower.includes('heavy')
-      ? 'bold'
-      : 'normal';
+    lower.includes('heavy');
+  const isLight =
+    !isBold &&
+    (lower.includes('light') ||
+      lower.includes('thin') ||
+      lower.includes('extralight') ||
+      lower.includes('ultralight') ||
+      lower.includes('hairline') ||
+      lower.includes('book') ||
+      /(?:^|[-_\s])300(?:$|[-_\s])/.test(lower));
+  const weight: 'light' | 'normal' | 'bold' = isBold ? 'bold' : isLight ? 'light' : 'normal';
   const style: 'normal' | 'italic' =
     lower.includes('italic') || lower.includes('oblique') ? 'italic' : 'normal';
 
@@ -663,10 +684,17 @@ async function loadBundledWebFontBytes(webPath: string): Promise<Uint8Array | nu
 
 export async function resolveFontBytesForPdfExport(
   choice: FontFamilyChoice | undefined,
-  weight: 'normal' | 'bold' = 'normal',
+  weight: 'light' | 'normal' | 'bold' = 'normal',
   style: 'normal' | 'italic' = 'normal'
 ): Promise<{ bytes: Uint8Array; simulateBold: boolean } | null> {
   if (!choice || choice === 'sans') {
+    // StandardFonts.Helvetica has no Light weight: embed bundled Roboto-Light for thin strokes
+    if (weight === 'light' && style === 'normal') {
+      const lightBytes = await loadBundledWebFontBytes('/fonts/Roboto-Light.ttf');
+      if (lightBytes) {
+        return { bytes: lightBytes, simulateBold: false };
+      }
+    }
     return null;
   }
 
@@ -682,24 +710,33 @@ export async function resolveFontBytesForPdfExport(
   const desc = BUILTIN_BY_ID.get(choice);
   if (!desc) return null;
 
-  const variantKey: 'normal' | 'bold' | 'italic' | 'boldItalic' =
+  const variantKey: 'light' | 'normal' | 'bold' | 'italic' | 'boldItalic' =
     weight === 'bold' && style === 'italic'
       ? 'boldItalic'
       : weight === 'bold'
         ? 'bold'
         : style === 'italic'
           ? 'italic'
-          : 'normal';
+          : weight === 'light'
+            ? 'light'
+            : 'normal';
 
   if (desc.bundledWebPaths) {
-    const webBytes = await loadBundledWebFontBytes(desc.bundledWebPaths[variantKey]);
+    const webPath =
+      variantKey === 'light'
+        ? desc.bundledWebPaths.light || desc.bundledWebPaths.normal
+        : desc.bundledWebPaths[variantKey];
+    const webBytes = await loadBundledWebFontBytes(webPath);
     if (webBytes) {
       return { bytes: webBytes, simulateBold: false };
     }
   }
 
   if (desc.winFiles && isTauriDesktop()) {
-    const candidates = desc.winFiles[variantKey];
+    const candidates =
+      variantKey === 'light'
+        ? desc.winFiles.light || desc.winFiles.normal
+        : desc.winFiles[variantKey];
     const cacheKey = `win:${choice}:${variantKey}`;
     if (systemFontBytesCache.has(cacheKey)) {
       const cached = systemFontBytesCache.get(cacheKey);
@@ -717,9 +754,16 @@ export async function resolveFontBytesForPdfExport(
         }
       }
     } catch {
-      // Fallback gracefully to StandardFonts if unavailable
+      // Fallback gracefully to bundled Roboto-Light or StandardFonts if unavailable
     }
     systemFontBytesCache.set(cacheKey, null);
+  }
+
+  if (weight === 'light' && desc.category === 'sans') {
+    const fallbackLight = await loadBundledWebFontBytes('/fonts/Roboto-Light.ttf');
+    if (fallbackLight) {
+      return { bytes: fallbackLight, simulateBold: false };
+    }
   }
 
   return null;

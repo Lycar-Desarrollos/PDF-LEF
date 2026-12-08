@@ -226,7 +226,8 @@ export async function openExternalUrl(url: string): Promise<void> {
 }
 
 export async function triggerOneClickUpdate(
-  downloadUrl: string
+  downloadUrl: string,
+  options?: { silent?: boolean }
 ): Promise<{ nativeInstalled: boolean; message: string }> {
   if (isTauriDesktop() && downloadUrl.toLowerCase().endsWith('.exe')) {
     try {
@@ -236,6 +237,15 @@ export async function triggerOneClickUpdate(
       });
       return { nativeInstalled: true, message: msg };
     } catch (err) {
+      if (options?.silent) {
+        return {
+          nativeInstalled: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Actualización en espera; se reintentará automáticamente.',
+        };
+      }
       await openExternalUrl(downloadUrl);
       return {
         nativeInstalled: false,
@@ -245,6 +255,13 @@ export async function triggerOneClickUpdate(
             : 'Se abrió la descarga directa del instalador en tu navegador.',
       };
     }
+  }
+
+  if (options?.silent) {
+    return {
+      nativeInstalled: false,
+      message: 'Nueva versión disponible para descarga.',
+    };
   }
 
   await openExternalUrl(downloadUrl);

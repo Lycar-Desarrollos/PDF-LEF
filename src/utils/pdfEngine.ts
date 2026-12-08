@@ -104,7 +104,7 @@ export async function renderPageToCanvas(
 
 function guessFontChoice(fontName: string): {
   family: FontFamilyChoice;
-  weight: 'normal' | 'bold';
+  weight: 'light' | 'normal' | 'bold';
   style: 'normal' | 'italic';
 } {
   return matchPdfFontNameToChoice(fontName);
@@ -243,6 +243,21 @@ export function findNearestHorizontalBorderPt(
     }
   }
   return null;
+}
+
+/**
+ * Repairs phantom single spaces that pdf.js's internal text combiner injects between
+ * individually-positioned tracked glyphs (e.g. justified IMSS Cadena Original turning
+ * "ALBERTO" into "A L B E R T O" or "01:17:40" into "0 1 : 1 7 : 4 0").
+ * Only collapses runs of 4+ consecutive single non-space characters separated by single spaces,
+ * preserving normal prose and double-space word boundaries.
+ */
+export function collapsePdfJsPhantomSpaces(text: string): string {
+  if (!text || text.length < 7) return text;
+  return text.replace(
+    /(?:^|(?<=\s))([^\s](?: [^\s]){3,})(?=$|\s)/g,
+    (run) => run.replace(/ /g, '')
+  );
 }
 
 /**
@@ -405,7 +420,7 @@ export async function extractNativeEditableTexts(
 
     if (inkPixels.length > 0) {
       inkPixels.sort((a, b) => b.dist - a.dist);
-      const coreCount = Math.max(1, Math.ceil(inkPixels.length * 0.2));
+      const coreCount = Math.max(1, Math.ceil(inkPixels.length * 0.38));
       const core = inkPixels.slice(0, coreCount);
       const rs = core.map((c) => c.r).sort((a, b) => a - b);
       const gs = core.map((c) => c.g).sort((a, b) => a - b);
@@ -509,7 +524,7 @@ export async function extractNativeEditableTexts(
     str: string;
     fontName: string;
     family: FontFamilyChoice;
-    weight: 'normal' | 'bold';
+    weight: 'light' | 'normal' | 'bold';
     style: 'normal' | 'italic';
     bgRgb: [number, number, number];
     inkRgb: [number, number, number];
@@ -519,19 +534,19 @@ export async function extractNativeEditableTexts(
   let streamSeq = 0;
   for (const item of textContent.items) {
     if (!('str' in item)) continue;
-    const str = item.str;
+    const str = collapsePdfJsPhantomSpaces(item.str);
     if (!str || !str.trim()) continue;
     const streamOrder = streamSeq++;
 
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-    const fontHeight = Math.max(6.5, Math.hypot(tx[2], tx[3]));
+    const fontHeight = Math.max(4.5, Math.hypot(tx[2], tx[3]));
     const rawAngle = (Math.atan2(tx[1], tx[0]) * 180) / Math.PI;
     const angleDeg = Math.abs(rawAngle) <= 1 ? 0 : Math.round(rawAngle);
     const left = tx[4];
     const baselineY = tx[5];
     const top = baselineY - fontHeight * 0.92;
     const rawW = item.width * viewport.scale || str.length * fontHeight * 0.52;
-    const width = Math.max(5, rawW + fontHeight * 0.04);
+    const width = Math.max(0.8, rawW);
     const height = fontHeight * 1.2;
     const fName = item.fontName || '';
 
@@ -546,8 +561,12 @@ export async function extractNativeEditableTexts(
     );
     const resolvedFamily: FontFamilyChoice =
       primaryFontInfo.family !== 'sans' ? primaryFontInfo.family : fullHintInfo.family;
-    const resolvedWeight: 'normal' | 'bold' =
-      fontObj?.bold || fontObj?.black || primaryFontInfo.weight === 'bold' ? 'bold' : 'normal';
+    const resolvedWeight: 'light' | 'normal' | 'bold' =
+      fontObj?.bold || fontObj?.black || primaryFontInfo.weight === 'bold'
+        ? 'bold'
+        : primaryFontInfo.weight === 'light' || fullHintInfo.weight === 'light'
+          ? 'light'
+          : 'normal';
     const resolvedStyle: 'normal' | 'italic' =
       fontObj?.italic || primaryFontInfo.style === 'italic' ? 'italic' : 'normal';
 
@@ -589,7 +608,7 @@ export async function extractNativeEditableTexts(
     for (const other of rawFragments) {
       if (other.streamOrder <= frag.streamOrder) continue;
       if (Math.abs(other.angleDeg - frag.angleDeg) > 2) continue;
-      const baseTol = Math.max(2.8, Math.min(frag.fontSize, other.fontSize) * 0.42);
+      const baseTol = Math.max(2.4, Math.min(frag.fontSize, other.fontSize) * 0.42);
       if (Math.abs(other.baselineY - frag.baselineY) > baseTol) continue;
 
       const overlapLeft = Math.max(frag.left, other.left);
@@ -597,8 +616,21 @@ export async function extractNativeEditableTexts(
       const overlapW = overlapRight - overlapLeft;
       if (overlapW <= 0) continue;
 
+      // Narrow single-glyph fragments (e.g. ":", "|", "1", "i") must be genuinely covered by `other`,
+      // never dropped merely because the immediately following character touches their right edge.
+      const isNarrowFrag = frag.width < frag.fontSize * 0.6;
+      if (isNarrowFrag) {
+        if (overlapW >= frag.width * 0.65 && other.left <= frag.left + frag.width * 0.35) {
+          return false;
+        }
+        continue;
+      }
+
       const minW = Math.max(1, Math.min(frag.width, other.width));
-      if (overlapW >= minW * 0.35 || (Math.abs(other.left - frag.left) <= 2.5 && overlapW >= 2)) {
+      if (
+        (overlapW >= minW * 0.5 && overlapW >= 2.5) ||
+        (Math.abs(other.left - frag.left) <= 1.8 && overlapW >= minW * 0.45)
+      ) {
         return false; // Covered/replaced by a newer topmost text run at the same spot
       }
     }
@@ -652,7 +684,9 @@ export async function extractNativeEditableTexts(
 
     const overlapWithPrev = prev ? prev.left + prev.width - frag.left : 0;
     const isOverlappingDuplicate =
-      prev && overlapWithPrev > Math.min(prev.width, frag.width) * 0.35;
+      prev &&
+      overlapWithPrev > Math.min(prev.width, frag.width) * 0.5 &&
+      overlapWithPrev > 2.2;
 
     if (
       prev &&
@@ -667,8 +701,13 @@ export async function extractNativeEditableTexts(
       frag.left - (prev.left + prev.width) <= maxHorizGap
     ) {
       const gap = frag.left - (prev.left + prev.width);
+      // Real proportional word spaces are ~0.25–0.33 * fontSize; justified/tracked inter-letter gaps
+      // (e.g. IMSS Cadena Original) are ~0.08–0.21 * fontSize and must NOT get phantom spaces.
+      const touchesTightDelimiter =
+        /[:|/-]$/.test(prev.str) || /^[:|/-]/.test(frag.str);
+      const spaceThreshold = prev.fontSize * (touchesTightDelimiter ? 0.3 : 0.24);
       const needsSpace =
-        gap > prev.fontSize * 0.13 && !prev.str.endsWith(' ') && !frag.str.startsWith(' ');
+        gap > spaceThreshold && !prev.str.endsWith(' ') && !frag.str.startsWith(' ');
       prev.str = `${prev.str}${needsSpace ? ' ' : ''}${frag.str}`;
       prev.width = Math.max(prev.width, frag.left + frag.width - prev.left);
       prev.top = Math.min(prev.top, frag.top);
@@ -764,17 +803,25 @@ export async function extractNativeEditableTexts(
       if (!horizOverlap) continue;
 
       if (other.baselineY < m.baselineY - m.fontSize * 0.35) {
-        const otherApproxBottom = other.baselineY + other.fontSize * 0.24;
-        const mid = (otherApproxBottom + m.top) * 0.5;
-        if (mid < m.baselineY - m.fontSize * 0.45) {
-          minAllowedTop = Math.max(minAllowedTop, mid);
-        }
+        const otherHasDesc = /[gjpqy,;_|()[\]]/.test(other.str);
+        const otherDescBottom = other.baselineY + other.fontSize * (otherHasDesc ? 0.24 : 0.1);
+        const mCapTop = m.baselineY - m.fontSize * 0.84;
+        const safeTop = Math.max(
+          otherDescBottom + 0.3,
+          (otherDescBottom + Math.max(otherDescBottom, mCapTop)) * 0.5
+        );
+        const clampedTop = Math.min(safeTop, m.baselineY - m.fontSize * 0.52);
+        minAllowedTop = Math.max(minAllowedTop, clampedTop);
       } else if (other.baselineY > m.baselineY + m.fontSize * 0.35) {
-        const otherApproxTop = other.baselineY - other.fontSize * 0.88;
-        const mid = (m.top + m.height + otherApproxTop) * 0.5;
-        if (mid > m.baselineY + m.fontSize * 0.04) {
-          maxAllowedBottom = Math.min(maxAllowedBottom, mid);
-        }
+        const mHasDesc = /[gjpqy,;_|()[\]]/.test(m.str);
+        const mDescBottom = m.baselineY + m.fontSize * (mHasDesc ? 0.24 : 0.1);
+        const otherCapTop = other.baselineY - other.fontSize * 0.82;
+        const safeBottom = Math.min(
+          otherCapTop - 0.3,
+          (Math.min(mDescBottom, otherCapTop) + otherCapTop) * 0.5
+        );
+        const clampedBottom = Math.max(safeBottom, m.baselineY + m.fontSize * 0.04);
+        maxAllowedBottom = Math.min(maxAllowedBottom, clampedBottom);
       }
     }
 
@@ -872,8 +919,8 @@ export async function extractNativeEditableTexts(
 
     const normX = Math.max(0, Math.min(0.985, boxLeft / vw));
     const normY = Math.max(0, Math.min(0.985, boxTop / vh));
-    const normW = Math.max(0.008, Math.min(1 - normX, (boxRight - boxLeft) / vw));
-    const normH = Math.max(0.01, Math.min(1 - normY, (boxBottom - boxTop) / vh));
+    const normW = Math.max(0.004, Math.min(1 - normX, (boxRight - boxLeft) / vw));
+    const normH = Math.max(0.004, Math.min(1 - normY, (boxBottom - boxTop) / vh));
 
     return {
       id: `ntxt_${pageDesc.id}_${idx}`,
