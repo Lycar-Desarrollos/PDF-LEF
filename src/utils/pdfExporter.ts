@@ -3,6 +3,7 @@ import {
   StandardFonts,
   degrees,
   rgb,
+  setCharacterSpacing,
   type PDFFont,
   type PDFPage,
 } from 'pdf-lib';
@@ -99,11 +100,15 @@ export function wrapPdfTextToWidth(
   font: PDFFont,
   fontSize: number,
   maxWidthPt: number,
-  supportedCodePoints?: Set<number>
+  supportedCodePoints?: Set<number>,
+  letterSpacingPt = 0
 ): string[] {
   const safe = sanitizeForFont(text, supportedCodePoints);
   if (!safe) return [];
   const limit = Math.max(24, maxWidthPt);
+  const measureWidth = (s: string) =>
+    font.widthOfTextAtSize(s, fontSize) +
+    (letterSpacingPt && s.length > 1 ? (s.length - 1) * letterSpacingPt : 0);
   const paragraphs = safe.replace(/\r\n/g, '\n').split('\n');
   const wrapped: string[] = [];
 
@@ -112,7 +117,7 @@ export function wrapPdfTextToWidth(
       wrapped.push('');
       continue;
     }
-    if (font.widthOfTextAtSize(para, fontSize) <= limit) {
+    if (measureWidth(para) <= limit) {
       wrapped.push(para);
       continue;
     }
@@ -124,7 +129,7 @@ export function wrapPdfTextToWidth(
       let chunk = '';
       for (const ch of word) {
         const candidate = chunk + ch;
-        if (chunk && font.widthOfTextAtSize(candidate, fontSize) > limit) {
+        if (chunk && measureWidth(candidate) > limit) {
           wrapped.push(chunk);
           chunk = ch;
         } else {
@@ -136,18 +141,18 @@ export function wrapPdfTextToWidth(
 
     for (const word of words) {
       if (!current) {
-        if (font.widthOfTextAtSize(word, fontSize) <= limit) {
+        if (measureWidth(word) <= limit) {
           current = word;
         } else {
           pushLongWord(word);
         }
       } else {
         const candidate = `${current} ${word}`;
-        if (font.widthOfTextAtSize(candidate, fontSize) <= limit) {
+        if (measureWidth(candidate) <= limit) {
           current = candidate;
         } else {
           wrapped.push(current);
-          if (font.widthOfTextAtSize(word, fontSize) <= limit) {
+          if (measureWidth(word) <= limit) {
             current = word;
           } else {
             current = '';
@@ -388,6 +393,7 @@ export async function compileTabToPdfBytes(
         );
         const chosenFont = resolved.font;
         const fSize = Math.max(4.5, nt.fontSizePt || 11);
+        const letterSpacingPt = Number.isFinite(nt.letterSpacingPt) ? nt.letterSpacingPt! : 0;
         const maxNativeW =
           typeof nt.customWidth === 'number' && nt.customWidth > 0.03
             ? Math.max(36, Math.min(pw * 0.96, nt.customWidth * pw))
@@ -399,7 +405,8 @@ export async function compileTabToPdfBytes(
           chosenFont,
           fSize,
           maxNativeW,
-          resolved.supportedCodePoints
+          resolved.supportedCodePoints,
+          letterSpacingPt
         );
 
         const ntRotCw = normalizeAngleDeg(nt.rotation || 0);
@@ -413,7 +420,11 @@ export async function compileTabToPdfBytes(
         let ncy = ph - (nt.y + nt.height / 2) * ph;
         if (lines.length > 0) {
           const widestLine = Math.max(
-            ...lines.map((ln) => chosenFont.widthOfTextAtSize(ln, fSize))
+            ...lines.map(
+              (ln) =>
+                chosenFont.widthOfTextAtSize(ln, fSize) +
+                (letterSpacingPt && ln.length > 1 ? (ln.length - 1) * letterSpacingPt : 0)
+            )
           );
           const totalBlockH = Math.max(nt.height * ph, lines.length * fSize * 1.18);
           const newBoxX = nt.x * pw - 0.5;
@@ -439,6 +450,10 @@ export async function compileTabToPdfBytes(
           }
         }
 
+        const hasCustomSpacing = Math.abs(letterSpacingPt) > 0.005;
+        if (hasCustomSpacing) {
+          pdfPage.pushOperators(setCharacterSpacing(letterSpacingPt));
+        }
         let lineY = ph - nt.y * ph - fSize * 0.88;
         for (const line of lines) {
           if (!ntHasRot && lineY < 8) break;
@@ -454,6 +469,9 @@ export async function compileTabToPdfBytes(
             rotate: ntRotOpt,
           });
           lineY -= fSize * 1.18;
+        }
+        if (hasCustomSpacing) {
+          pdfPage.pushOperators(setCharacterSpacing(0));
         }
       }
     }

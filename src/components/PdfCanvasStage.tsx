@@ -93,7 +93,8 @@ function measureTextLayoutPx(
   choice: FontFamilyChoice,
   weight: 'light' | 'normal' | 'bold',
   style: 'normal' | 'italic',
-  maxWidthPx: number
+  maxWidthPx: number,
+  letterSpacingPx = 0
 ): { naturalWidthPx: number; rows: number } {
   const safeMax = Math.max(36, maxWidthPx);
   const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
@@ -105,12 +106,13 @@ function measureTextLayoutPx(
 
   const measureSeg = (seg: string): number => {
     if (!seg) return 0;
+    const extraSpacing = letterSpacingPx && seg.length > 1 ? (seg.length - 1) * letterSpacingPx : 0;
     if (sharedMeasureCtx) {
       const actualStyle = choice === 'script' ? 'italic' : style;
       sharedMeasureCtx.font = `${actualStyle} ${cssFontWeightForChoice(weight)} ${fontPx}px ${canvasFontForChoice(choice)}`;
-      return sharedMeasureCtx.measureText(seg).width;
+      return Math.max(4, sharedMeasureCtx.measureText(seg).width + extraSpacing);
     }
-    return seg.length * fontPx * 0.54;
+    return Math.max(4, seg.length * fontPx * 0.54 + extraSpacing);
   };
 
   let widest = 0;
@@ -1504,13 +1506,15 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
               typeof nt.customWidth === 'number' && nt.customWidth > 0.03
                 ? Math.min(boxSize.w * 0.96, Math.max(48, nt.customWidth * boxSize.w))
                 : maxAvailPx;
+            const scaledLetterSpacingPx = (nt.letterSpacingPt || 0) * tab.zoom;
             const measured = measureTextLayoutPx(
               nt.text,
               scaledFontPx,
               nt.fontFamily,
               nt.fontWeight,
               nt.fontStyle,
-              targetWrapPx
+              targetWrapPx,
+              scaledLetterSpacingPx
             );
             const isCompactGridText = !nt.text.includes('\n') && nt.text.trim().length <= 2;
             const finalWidthPx =
@@ -1655,6 +1659,54 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                       title="Aumentar tamaño de letra 0.5pt (A+)"
                     >
                       A+
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn icon-only"
+                      style={{ width: 24, height: 22, fontSize: 9.5, fontWeight: 700 }}
+                      onClick={() => {
+                        const next = Math.max(-1, Math.round(((nt.letterSpacingPt || 0) - 0.1) * 10) / 10);
+                        onUpdateNativeTextItem(
+                          { ...nt, letterSpacingPt: next, modified: true },
+                          true
+                        );
+                      }}
+                      title="Juntar letras horizontalmente (-0.1pt)"
+                    >
+                      AV-
+                    </button>
+                    {Math.abs(nt.letterSpacingPt || 0) >= 0.05 && (
+                      <button
+                        type="button"
+                        className="btn icon-only active"
+                        style={{ height: 22, padding: '0 4px', fontSize: 9.5, fontWeight: 600 }}
+                        onClick={() =>
+                          onUpdateNativeTextItem(
+                            { ...nt, letterSpacingPt: 0, modified: true },
+                            true
+                          )
+                        }
+                        title="Espaciado entre letras actual (clic para volver a 0)"
+                      >
+                        {(nt.letterSpacingPt || 0) > 0 ? '+' : ''}
+                        {(nt.letterSpacingPt || 0).toFixed(1)}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn icon-only"
+                      style={{ width: 24, height: 22, fontSize: 9.5, fontWeight: 700 }}
+                      onClick={() => {
+                        const next = Math.min(6, Math.round(((nt.letterSpacingPt || 0) + 0.1) * 10) / 10);
+                        onUpdateNativeTextItem(
+                          { ...nt, letterSpacingPt: next, modified: true },
+                          true
+                        );
+                      }}
+                      title="Separar letras horizontalmente (+0.1pt)"
+                    >
+                      AV+
                     </button>
 
                     <button
@@ -1960,6 +2012,9 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                         fontSize: `${scaledFontPx}px`,
                         fontWeight: cssFontWeightForChoice(nt.fontWeight),
                         fontStyle: nt.fontStyle,
+                        letterSpacing: scaledLetterSpacingPx
+                          ? `${scaledLetterSpacingPx}px`
+                          : undefined,
                         color: nt.color,
                         backgroundColor: activeTextBg,
                         width: `${finalWidthPx}px`,
@@ -1973,6 +2028,9 @@ const InteractivePageCard: React.FC<InteractivePageCardProps> = ({
                         fontSize: `${scaledFontPx}px`,
                         fontWeight: cssFontWeightForChoice(nt.fontWeight),
                         fontStyle: nt.fontStyle,
+                        letterSpacing: scaledLetterSpacingPx
+                          ? `${scaledLetterSpacingPx}px`
+                          : undefined,
                         color: nt.color,
                         whiteSpace: 'pre-wrap',
                         overflowWrap: 'break-word',

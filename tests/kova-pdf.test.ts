@@ -1603,3 +1603,54 @@ test('21. Dense Multi-Line IMSS Cadena Original: Preserve Narrow Glyphs (: |), Z
   assert.equal(collapsePdfJsPhantomSpaces('1 8:4 0'), '18:40');
   assert.equal(collapsePdfJsPhantomSpaces('2026, 01:17:40|Folio:123'), '2026, 01:17:40|Folio:123');
 });
+
+test('22. Millimetric Horizontal Letter-Spacing (AV-/AV+ 0.1pt) Vector PDF Export & Reset Safeguard', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595.28, 841.89]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.drawText('MAPM730901', { x: 80, y: 700, size: 10, font });
+  page.drawText('84947309906', { x: 80, y: 660, size: 10, font });
+  const bytes = await doc.save();
+
+  const tab = await loadPdfIntoTabDocument('LetterSpacingTest.pdf', bytes, DEFAULT_SETTINGS);
+  const items = await extractPageTextsForTab(tab, 0);
+  tab.extractedPageTexts[tab.pages[0].id] = items;
+
+  const curp = items.find((i) => i.text.includes('MAPM730901'));
+  const nss = items.find((i) => i.text.includes('84947309906'));
+  assert.ok(curp && nss, 'Both baseline items must be extracted');
+
+  // Apply +1.2pt millimetric letter-spacing ONLY to the CURP line, and normal 0pt edit to NSS
+  tab.nativeTextEdits[curp.id] = { ...curp, letterSpacingPt: 1.2, modified: true };
+  tab.nativeTextEdits[nss.id] = { ...nss, text: '84947309907', letterSpacingPt: 0, modified: true };
+
+  const savedBytes = await compileTabToPdfBytes(tab);
+  const pdf = await (await import('pdfjs-dist/legacy/build/pdf.mjs')).getDocument({
+    data: savedBytes,
+    disableWorker: true,
+  }).promise;
+  const p1 = await pdf.getPage(1);
+  const tc = await p1.getTextContent();
+
+  // The newly drawn spaced CURP line sits last in stream order with wider width than base (~63.4pt + 9*1.2 = ~74.2pt)
+  const spacedRuns = tc.items.filter(
+    (it) => 'str' in it && it.str.replace(/\s+/g, '') === 'MAPM730901'
+  );
+  const widestCurp = Math.max(...spacedRuns.map((it) => ('width' in it ? it.width : 0)));
+  assert.ok(
+    widestCurp >= 72,
+    `Expected spaced CURP width >= 72pt (+1.2pt Tc on 10 chars), got ${widestCurp.toFixed(2)}pt`
+  );
+
+  // Verify subsequent edited NSS line was NOT affected by Tc (reset cleanly to 0)
+  const nssRun = tc.items.find(
+    (it) => 'str' in it && it.str.replace(/\s+/g, '') === '84947309907'
+  );
+  assert.ok(nssRun && 'width' in nssRun && nssRun.width < 68, 'Tc must reset to 0 after spaced line');
+
+  // Verify AV- / AV+ controls exist in PdfCanvasStage.tsx
+  const stageCode = readFileSync(join(ROOT, 'src/components/PdfCanvasStage.tsx'), 'utf8');
+  assert.match(stageCode, /AV-/);
+  assert.match(stageCode, /AV\+/);
+});
+

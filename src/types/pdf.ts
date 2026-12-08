@@ -85,6 +85,8 @@ export interface NativePdfTextItem {
   originalText: string;
   text: string;
   fontSizePt: number;
+  /** Optional horizontal character spacing in PDF points (e.g. -0.5 to +6.0, step 0.1) */
+  letterSpacingPt?: number;
   fontFamily: FontFamilyChoice;
   fontWeight: 'light' | 'normal' | 'bold';
   fontStyle: 'normal' | 'italic';
