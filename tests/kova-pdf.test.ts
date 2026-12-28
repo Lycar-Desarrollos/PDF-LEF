@@ -409,7 +409,7 @@ test('7. Windows Tauri v2 High-DPI config, NSIS, ICO headers & spellCheck={false
   const tauriConf = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
   assert.equal(tauriConf.productName, 'Kova PDF');
   assert.equal(tauriConf.mainBinaryName, 'KovaPDF');
-  assert.equal(tauriConf.version, '2.3.6');
+  assert.equal(tauriConf.version, '2.3.7');
   assert.equal(tauriConf.identifier, 'studio.kova.pdf');
   assert.equal(tauriConf.bundle.publisher, 'Kova Studio');
   assert.equal(tauriConf.bundle.windows.allowDowngrades, true);
@@ -577,12 +577,12 @@ test('10. Global Internet Auto-Updater & Remote Manifest Control (any network wo
   const { CURRENT_APP_VERSION, isNewerVersion, parseSemver } = await import(
     '../src/utils/updater.ts'
   );
-  assert.equal(CURRENT_APP_VERSION, '2.3.6');
-  assert.deepEqual(parseSemver('v2.3.6'), [2, 3, 6]);
-  assert.equal(isNewerVersion('v2.3.6', '2.0.0'), true);
-  assert.equal(isNewerVersion('v2.3.6', '2.3.5'), true);
-  assert.equal(isNewerVersion('v2.3.6', '2.3.6'), false);
-  assert.equal(isNewerVersion('v2.3.5', '2.3.6'), false);
+  assert.equal(CURRENT_APP_VERSION, '2.3.7');
+  assert.deepEqual(parseSemver('v2.3.7'), [2, 3, 7]);
+  assert.equal(isNewerVersion('v2.3.7', '2.0.0'), true);
+  assert.equal(isNewerVersion('v2.3.7', '2.3.6'), true);
+  assert.equal(isNewerVersion('v2.3.7', '2.3.7'), false);
+  assert.equal(isNewerVersion('v2.3.6', '2.3.7'), false);
 
   const manifest = JSON.parse(readFileSync(join(ROOT, 'website/update-manifest.json'), 'utf8'));
   assert.equal(manifest.product, 'Kova PDF');
@@ -1051,7 +1051,7 @@ test('14. Clean Sheet Print Engine (zero app UI / zero tauri.localhost), Native 
   assert.equal(settingsTsx.includes('toggle-switch'), false);
 
   const tauriConf = JSON.parse(readFileSync(join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '2.3.6');
+  assert.equal(tauriConf.version, '2.3.7');
   assert.equal(tauriConf.bundle.windows.nsis.installMode, 'currentUser');
 
   const rustLib = readFileSync(join(ROOT, 'src-tauri/src/lib.rs'), 'utf8');
