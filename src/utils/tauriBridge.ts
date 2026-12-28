@@ -224,20 +224,63 @@ export async function copyTextToClipboardSafe(text: string): Promise<boolean> {
 }
 
 export async function checkStartupOpenedPdfFromWindows(): Promise<OpenedPdfPayload | null> {
-  if (!isTauriDesktop()) return null;
+  const all = await checkStartupOpenedPdfsFromWindows();
+  return all[0] ?? null;
+}
+
+export async function checkStartupOpenedPdfsFromWindows(): Promise<OpenedPdfPayload[]> {
+  if (!isTauriDesktop()) return [];
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const startupPath = await invoke<string | null>('get_startup_pdf_path');
-    if (!startupPath) return null;
-    const rawBytes = await invoke<number[]>('read_pdf_bytes', { path: startupPath });
-    const fileName = startupPath.split(/[\\/]/).pop() || 'Documento.pdf';
-    return {
-      fileName,
-      filePath: startupPath,
-      bytes: new Uint8Array(rawBytes),
-    };
+    const paths = await invoke<string[]>('get_startup_pdf_paths');
+    if (!Array.isArray(paths) || paths.length === 0) return [];
+    const results: OpenedPdfPayload[] = [];
+    for (const p of paths) {
+      try {
+        const rawBytes = await invoke<number[]>('read_pdf_bytes', { path: p });
+        const fileName = p.split(/[\\/]/).pop() || 'Documento.pdf';
+        results.push({
+          fileName,
+          filePath: p,
+          bytes: new Uint8Array(rawBytes),
+        });
+      } catch {
+        // Skip unreadable startup arg
+      }
+    }
+    return results;
   } catch {
-    return null;
+    return [];
+  }
+}
+
+export async function listenForExternalPdfOpens(
+  onPaths: (paths: string[]) => void
+): Promise<() => void> {
+  if (!isTauriDesktop()) return () => {};
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen<string[]>('open-external-pdf', (event) => {
+      if (Array.isArray(event.payload) && event.payload.length > 0) {
+        onPaths(event.payload);
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
+export async function setNativeWindowTitle(title: string): Promise<void> {
+  if (typeof document !== 'undefined') {
+    document.title = title;
+  }
+  if (!isTauriDesktop()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('set_window_title', { title });
+  } catch {
+    // Ignore if window not ready
   }
 }
 

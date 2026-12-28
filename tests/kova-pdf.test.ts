@@ -1654,3 +1654,43 @@ test('22. Millimetric Horizontal Letter-Spacing (AV-/AV+ 0.1pt) Vector PDF Expor
   assert.match(stageCode, /AV\+/);
 });
 
+test('23. Offline PDF.js WASM/CMap Decoders (JPEG2000/JBIG2/CMYK Catalogs) & Single-Instance Browser Tabs + Dynamic Window Title', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { existsSync } = await import('node:fs');
+
+  // 1. Run asset sync script and verify critical offline decoders exist in public/pdfjs/
+  execFileSync(process.execPath, [join(ROOT, 'scripts/sync-pdfjs-assets.mjs')]);
+  assert.ok(existsSync(join(ROOT, 'public/pdfjs/wasm/openjpeg.wasm')), 'openjpeg.wasm (JPEG2000) must be bundled');
+  assert.ok(existsSync(join(ROOT, 'public/pdfjs/wasm/jbig2.wasm')), 'jbig2.wasm (JBIG2) must be bundled');
+  assert.ok(existsSync(join(ROOT, 'public/pdfjs/wasm/qcms_bg.wasm')), 'qcms_bg.wasm (CMYK/ICC) must be bundled');
+  assert.ok(existsSync(join(ROOT, 'public/pdfjs/cmaps/Adobe-CNS1-0.bcmap')), 'cmaps must be bundled');
+  assert.ok(existsSync(join(ROOT, 'public/pdfjs/standard_fonts/LiberationSans-Regular.ttf')), 'standard_fonts must be bundled');
+
+  // 2. Verify buildPdfJsDocumentOptions configures wasmUrl, cMapUrl, cMapPacked, standardFontDataUrl
+  const { buildPdfJsDocumentOptions } = await import('../src/utils/pdfEngine.ts');
+  const opts = buildPdfJsDocumentOptions(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+  assert.equal(opts.cMapPacked, true);
+  assert.match(opts.wasmUrl, /wasm\/$/);
+  assert.match(opts.cMapUrl, /cmaps\/$/);
+  assert.match(opts.standardFontDataUrl, /standard_fonts\/$/);
+
+  const printCode = readFileSync(join(ROOT, 'src/utils/printEngine.ts'), 'utf8');
+  assert.match(printCode, /buildPdfJsDocumentOptions/);
+
+  // 3. Verify single-instance plugin, open-external-pdf event & dynamic window title across Rust + React
+  const cargoToml = readFileSync(join(ROOT, 'src-tauri/Cargo.toml'), 'utf8');
+  assert.match(cargoToml, /tauri-plugin-single-instance\s*=\s*"2"/);
+
+  const rustLib = readFileSync(join(ROOT, 'src-tauri/src/lib.rs'), 'utf8');
+  assert.match(rustLib, /tauri_plugin_single_instance::init/);
+  assert.match(rustLib, /open-external-pdf/);
+  assert.match(rustLib, /fn set_window_title/);
+  assert.match(rustLib, /fn get_startup_pdf_paths/);
+
+  const appCode = readFileSync(join(ROOT, 'src/App.tsx'), 'utf8');
+  assert.match(appCode, /listenForExternalPdfOpens/);
+  assert.match(appCode, /setNativeWindowTitle/);
+  assert.match(appCode, /— Kova PDF/);
+});
+
+

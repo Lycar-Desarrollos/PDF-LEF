@@ -20,6 +20,29 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 
 const docProxyCache = new Map<string, Promise<pdfjsLib.PDFDocumentProxy>>();
 
+export function buildPdfJsDocumentOptions(data: Uint8Array) {
+  const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
+  const nodeBase = !isBrowser
+    ? new URL(/* @vite-ignore */ '.', import.meta.url).pathname.replace(
+        /\/src\/utils\/$/,
+        '/node_modules/pdfjs-dist/'
+      )
+    : undefined;
+
+  return {
+    data,
+    useSystemFonts: isBrowser,
+    disableFontFace: false,
+    fontExtraProperties: true,
+    cMapPacked: true,
+    wasmUrl: isBrowser ? '/pdfjs/wasm/' : `${nodeBase}wasm/`,
+    cMapUrl: isBrowser ? '/pdfjs/cmaps/' : `${nodeBase}cmaps/`,
+    standardFontDataUrl: isBrowser
+      ? '/pdfjs/standard_fonts/'
+      : `${nodeBase}standard_fonts/`,
+  };
+}
+
 export function getPdfJsProxy(
   sourceId: string,
   bytes: Uint8Array
@@ -31,20 +54,7 @@ export function getPdfJsProxy(
   const cloned = new Uint8Array(bytes.byteLength);
   cloned.set(bytes);
 
-  const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
-  const nodeFontsPath = !isBrowser
-    ? new URL(/* @vite-ignore */ '.', import.meta.url).pathname.replace(
-        /\/src\/utils\/$/,
-        '/node_modules/pdfjs-dist/standard_fonts/'
-      )
-    : undefined;
-  const loadingTask = pdfjsLib.getDocument({
-    data: cloned,
-    useSystemFonts: isBrowser,
-    disableFontFace: false,
-    fontExtraProperties: true,
-    ...(nodeFontsPath ? { standardFontDataUrl: nodeFontsPath } : {}),
-  });
+  const loadingTask = pdfjsLib.getDocument(buildPdfJsDocumentOptions(cloned));
   const promise = loadingTask.promise;
   docProxyCache.set(sourceId, promise);
   return promise;

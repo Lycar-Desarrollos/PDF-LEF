@@ -41,12 +41,14 @@ import {
   togglePinRecentFile,
 } from './utils/storage';
 import {
-  checkStartupOpenedPdfFromWindows,
+  checkStartupOpenedPdfsFromWindows,
   isTauriDesktop,
+  listenForExternalPdfOpens,
   openPdfFilesWithDialog,
   readPdfFromLocalPath,
   registerDefaultPdfApp,
   savePdfBytesToDisk,
+  setNativeWindowTitle,
 } from './utils/tauriBridge';
 import {
   CURRENT_APP_VERSION,
@@ -352,14 +354,68 @@ export const App: React.FC = () => {
     [settings, notify]
   );
 
-  // Check if launched via double-clicking a .pdf file in Windows Explorer
+  const tabsRef = useRef(tabs);
   useEffect(() => {
-    checkStartupOpenedPdfFromWindows().then((payload) => {
-      if (payload) {
-        openBytesAsNewTab(payload.fileName, payload.bytes, payload.filePath, 'edit');
+    tabsRef.current = tabs;
+  }, [tabs]);
+
+  // Dynamic native Windows window title (Taskbar & Alt+Tab show exact active PDF filename)
+  const activeTabFileName = activeTab?.fileName;
+  const activeTabModified = activeTab?.isModified ?? false;
+  useEffect(() => {
+    const nextTitle = activeTabFileName
+      ? `${activeTabModified ? '● ' : ''}${activeTabFileName} — Kova PDF`
+      : 'Kova PDF';
+    void setNativeWindowTitle(nextTitle);
+  }, [activeTabFileName, activeTabModified]);
+
+  // Check if launched via double-clicking one or more .pdf files in Windows Explorer
+  useEffect(() => {
+    checkStartupOpenedPdfsFromWindows().then(async (payloads) => {
+      for (const payload of payloads) {
+        await openBytesAsNewTab(payload.fileName, payload.bytes, payload.filePath, 'edit');
       }
     });
   }, [openBytesAsNewTab]);
+
+  // Browser-style single-instance tabs: when Kova PDF is already open and user double-clicks
+  // another PDF in Windows Explorer, open it as a new tab (or focus it if already open)
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+
+    const normalizeWinPath = (p: string) => p.replace(/\\/g, '/').toLowerCase();
+
+    listenForExternalPdfOpens(async (paths) => {
+      if (disposed) return;
+      for (const filePath of paths) {
+        const norm = normalizeWinPath(filePath);
+        const existing = tabsRef.current.find(
+          (t) => t.filePath && normalizeWinPath(t.filePath) === norm
+        );
+        if (existing) {
+          setActiveTabId(existing.id);
+          notify(`"${existing.fileName}" ya estaba abierto — cambiando a su pestaña.`);
+          continue;
+        }
+        const payload = await readPdfFromLocalPath(filePath);
+        if (payload) {
+          await openBytesAsNewTab(payload.fileName, payload.bytes, payload.filePath, 'edit');
+        }
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [openBytesAsNewTab, notify]);
 
   const mutateActiveTab = useCallback(
     (

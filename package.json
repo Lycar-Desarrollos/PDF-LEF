@@ -5,7 +5,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/sync-pdfjs-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-pdfjs-assets.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "node --import ./tests/ts-loader.mjs --test tests/kova-pdf.test.ts",

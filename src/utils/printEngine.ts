@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PdfTabDocument } from '../types/pdf';
+import { buildPdfJsDocumentOptions } from './pdfEngine';
 import { compileTabToPdfBytes, parsePageRangeSpec } from './pdfExporter';
 
 export type PrintPageScope = 'all' | 'current' | 'custom';
@@ -98,20 +99,7 @@ export async function loadCompiledPrintProxy(tab: PdfTabDocument): Promise<{
   const cloned = new Uint8Array(compiledBytes.byteLength);
   cloned.set(compiledBytes);
 
-  const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
-  const nodeFontsPath = !isBrowser
-    ? new URL(/* @vite-ignore */ '.', import.meta.url).pathname.replace(
-        /\/src\/utils\/$/,
-        '/node_modules/pdfjs-dist/standard_fonts/'
-      )
-    : undefined;
-
-  const loadingTask = pdfjsLib.getDocument({
-    data: cloned,
-    useSystemFonts: isBrowser,
-    disableFontFace: false,
-    ...(nodeFontsPath ? { standardFontDataUrl: nodeFontsPath } : {}),
-  });
+  const loadingTask = pdfjsLib.getDocument(buildPdfJsDocumentOptions(cloned));
   const pdfProxy = await loadingTask.promise;
   printTaskRegistry.set(pdfProxy, loadingTask);
 

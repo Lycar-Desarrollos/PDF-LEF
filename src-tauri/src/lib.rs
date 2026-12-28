@@ -1,7 +1,20 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+
+fn extract_pdf_paths_from_args(args: &[String]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for arg in args.iter().skip(1) {
+        let cleaned = arg.trim_matches('"').trim_start_matches(r"\\?\").to_string();
+        if cleaned.to_lowercase().ends_with(".pdf") && Path::new(&cleaned).exists() {
+            if !paths.iter().any(|p: &String| p.eq_ignore_ascii_case(&cleaned)) {
+                paths.push(cleaned);
+            }
+        }
+    }
+    paths
+}
 
 #[tauri::command]
 fn read_pdf_bytes(path: String) -> Result<Vec<u8>, String> {
@@ -29,13 +42,24 @@ fn write_export_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
 
 #[tauri::command]
 fn get_startup_pdf_path() -> Option<String> {
-    for arg in std::env::args().skip(1) {
-        let cleaned = arg.trim_matches('"').trim_start_matches(r"\\?\").to_string();
-        if cleaned.to_lowercase().ends_with(".pdf") && Path::new(&cleaned).exists() {
-            return Some(cleaned);
-        }
+    let args: Vec<String> = std::env::args().collect();
+    extract_pdf_paths_from_args(&args).into_iter().next()
+}
+
+#[tauri::command]
+fn get_startup_pdf_paths() -> Vec<String> {
+    let args: Vec<String> = std::env::args().collect();
+    extract_pdf_paths_from_args(&args)
+}
+
+#[tauri::command]
+fn set_window_title(app: tauri::AppHandle, title: String) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        window
+            .set_title(&title)
+            .map_err(|e| format!("No se pudo actualizar el título de la ventana: {}", e))?;
     }
-    None
+    Ok(())
 }
 
 #[tauri::command]
@@ -481,6 +505,17 @@ fn delete_custom_font_file(app: tauri::AppHandle, id: String) -> Result<(), Stri
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let pdf_paths = extract_pdf_paths_from_args(&argv);
+            if !pdf_paths.is_empty() {
+                let _ = app.emit("open-external-pdf", pdf_paths);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
@@ -488,6 +523,8 @@ pub fn run() {
             write_pdf_bytes,
             write_export_bytes,
             get_startup_pdf_path,
+            get_startup_pdf_paths,
+            set_window_title,
             register_default_pdf_app,
             open_external_url,
             download_and_install_update,
